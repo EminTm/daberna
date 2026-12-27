@@ -1,1 +1,456 @@
-Hello
+// Daberna — Telegram Mini App backend (Cloudflare Worker + Durable Object)
+// نسخه ۱: بدون پول. مدیر اتاق می‌سازد، لینک می‌دهد، بازیکن‌ها کارت انتخاب می‌کنند،
+// مدیر شروع می‌کند، سرور عدد می‌کشد و ادعای «تک‌خط» و «دبرنا» را بررسی می‌کند.
+
+import { DurableObject } from "cloudflare:workers";
+
+const enc = new TextEncoder();
+const MAX_CARDS = 10;
+const DEFAULT_INTERVAL = 5000; // فاصله بین اعداد (میلی‌ثانیه)
+
+// ---------- ابزارها ----------
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+
+function randInt(n) {
+  const a = new Uint32Array(1);
+  crypto.getRandomValues(a);
+  return a[0] % n;
+}
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+function range(lo, hi) {
+  const out = [];
+  for (let i = lo; i <= hi; i++) out.push(i);
+  return out;
+}
+function roomCode() {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let s = "";
+  for (let i = 0; i < 6; i++) s += abc[randInt(abc.length)];
+  return s;
+}
+
+// کارت کلاسیک: ۳ ردیف × ۹ ستون، هر ردیف ۵ عدد، جمعاً ۱۵ عدد از ۱ تا ۹۰
+export function genCard() {
+  const colRange = (c) => (c === 0 ? [1, 9] : c === 8 ? [80, 90] : [c * 10, c * 10 + 9]);
+  let layout;
+  for (;;) {
+    layout = [0, 1, 2].map(() => shuffle(range(0, 8)).slice(0, 5));
+    if (new Set(layout.flat()).size === 9) break; // هر ستون حداقل یک عدد
+  }
+  const rows = [0, 1, 2].map(() => Array(9).fill(null));
+  for (let c = 0; c < 9; c++) {
+    const rs = [0, 1, 2].filter((r) => layout[r].includes(c));
+    const [lo, hi] = colRange(c);
+    const nums = shuffle(range(lo, hi)).slice(0, rs.length).sort((a, b) => a - b);
+    rs.forEach((r, i) => (rows[r][c] = nums[i]));
+  }
+  return rows;
+}
+const rowNums = (row) => row.filter((x) => x !== null);
+const cardNums = (card) => card.flat().filter((x) => x !== null);
+
+// ---------- احراز هویت تلگرام ----------
+async function hmac(keyBytes, data) {
+  const key = await crypto.subtle.importKey(
+    "raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(data)));
+}
+const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+async function verifyInitData(initData, env) {
+  if (!initData) return null;
+  // حالت تست در مرورگر معمولی (فقط وقتی DEV_MODE=1 باشد)
+  if (env.DEV_MODE === "1" && initData.startsWith("dev:")) {
+    const [, id, name] = initData.split(":");
+    return { id: Number(id) || 1, first_name: decodeURIComponent(name || "مهمان") };
+  }
+  if (!env.BOT_TOKEN) return null;
+  const p = new URLSearchParams(initData);
+  const hash = p.get("hash");
+  if (!hash) return null;
+  p.delete("hash");
+  const dcs = [...p.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n");
+  const secret = await hmac(enc.encode("WebAppData"), env.BOT_TOKEN);
+  if (hex(await hmac(secret, dcs)) !== hash) return null;
+  const authDate = Number(p.get("auth_date") || 0);
+  if (Date.now() / 1000 - authDate > 7 * 86400) return null;
+  try {
+    return JSON.parse(p.get("user"));
+  } catch {
+    return null;
+  }
+}
+const displayName = (u) =>
+  [u.first_name, u.last_name].filter(Boolean).join(" ") || u.username || `کاربر ${u.id}`;
+
+function isAdmin(user, env) {
+  const ids = String(env.ADMIN_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (ids.length === 0) return true; // اگر خالی باشد همه می‌توانند اتاق بسازند
+  return ids.includes(String(user.id));
+}
+
+async function tg(env, method, body) {
+  if (!env.BOT_TOKEN) return null;
+  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return r.json().catch(() => null);
+}
+
+function inviteLink(env, origin, code) {
+  if (env.BOT_USERNAME && env.APP_SHORTNAME)
+    return `https://t.me/${env.BOT_USERNAME}/${env.APP_SHORTNAME}?startapp=${code}`;
+  if (env.BOT_USERNAME) return `https://t.me/${env.BOT_USERNAME}?start=${code}`;
+  return `${origin}/?room=${code}`;
+}
+
+// ---------- Worker ----------
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    try {
+      if (path === "/api/me" && request.method === "POST") {
+        const { initData } = await request.json();
+        const user = await verifyInitData(initData, env);
+        if (!user) return json({ error: "auth" }, 401);
+        return json({ user: { id: user.id, name: displayName(user) }, isAdmin: isAdmin(user, env) });
+      }
+
+      if (path === "/api/room" && request.method === "POST") {
+        const { initData } = await request.json();
+        const user = await verifyInitData(initData, env);
+        if (!user) return json({ error: "auth" }, 401);
+        if (!isAdmin(user, env)) return json({ error: "فقط مدیر می‌تواند اتاق بسازد" }, 403);
+        const code = roomCode();
+        const stub = env.ROOM.get(env.ROOM.idFromName(code));
+        await stub.init(code, { id: user.id, name: displayName(user) });
+        return json({ code, link: inviteLink(env, url.origin, code) });
+      }
+
+      if (path === "/ws") {
+        if (request.headers.get("Upgrade") !== "websocket")
+          return new Response("Expected websocket", { status: 426 });
+        const code = (url.searchParams.get("room") || "").toUpperCase();
+        if (!/^[A-Z0-9]{6}$/.test(code)) return new Response("bad room", { status: 400 });
+        const user = await verifyInitData(url.searchParams.get("initData"), env);
+        if (!user) return new Response("auth", { status: 401 });
+        const stub = env.ROOM.get(env.ROOM.idFromName(code));
+        const headers = new Headers(request.headers);
+        headers.set("X-User", JSON.stringify({ id: user.id, name: displayName(user) }));
+        headers.set("X-Invite", inviteLink(env, url.origin, code));
+        return stub.fetch(new Request(request.url, { headers }));
+      }
+
+      // وب‌هوک بات: جواب /start با دکمه باز کردن بازی
+      if (path === "/bot/webhook" && request.method === "POST") {
+        if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET)
+          return new Response("forbidden", { status: 403 });
+        const update = await request.json();
+        const msg = update.message;
+        if (msg && typeof msg.text === "string" && msg.text.startsWith("/start")) {
+          const param = msg.text.split(" ")[1] || "";
+          const appUrl = `${url.origin}/${/^[A-Z0-9]{6}$/i.test(param) ? `?room=${param.toUpperCase()}` : ""}`;
+          await tg(env, "sendMessage", {
+            chat_id: msg.chat.id,
+            text: param ? "🎲 برای ورود به اتاق دکمه زیر را بزن" : "🎲 به دبرنا خوش آمدی!",
+            reply_markup: { inline_keyboard: [[{ text: "🎮 ورود به بازی", web_app: { url: appUrl } }]] },
+          });
+        }
+        return new Response("ok");
+      }
+
+      // یک بار بعد از دیپلوی باز کن: /setup?key=WEBHOOK_SECRET
+      if (path === "/setup") {
+        if (!env.WEBHOOK_SECRET || url.searchParams.get("key") !== env.WEBHOOK_SECRET)
+          return new Response("forbidden", { status: 403 });
+        const a = await tg(env, "setWebhook", {
+          url: `${url.origin}/bot/webhook`,
+          secret_token: env.WEBHOOK_SECRET,
+          allowed_updates: ["message"],
+        });
+        const b = await tg(env, "setChatMenuButton", {
+          menu_button: { type: "web_app", text: "دبرنا", web_app: { url: `${url.origin}/` } },
+        });
+        return json({ webhook: a, menuButton: b });
+      }
+
+      if (path === "/api/health") return json({ ok: true });
+
+      return env.ASSETS.fetch(request);
+    } catch (e) {
+      return json({ error: String(e && e.message ? e.message : e) }, 500);
+    }
+  },
+};
+
+// ---------- اتاق (Durable Object) ----------
+export class Room extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.env = env;
+    this.s = null;
+    ctx.blockConcurrencyWhile(async () => {
+      this.s = (await ctx.storage.get("s")) || null;
+    });
+  }
+
+  async save() {
+    await this.ctx.storage.put("s", this.s);
+  }
+
+  async init(code, host) {
+    if (this.s) return { code };
+    this.s = {
+      code,
+      host,
+      status: "lobby", // lobby | running | paused | ended
+      players: {}, // uid -> { name, cards: [] }
+      bag: [],
+      drawn: [],
+      interval: DEFAULT_INTERVAL,
+      lineWinners: [],
+      fullWinners: [],
+      createdAt: Date.now(),
+    };
+    await this.save();
+    return { code };
+  }
+
+  async fetch(request) {
+    if (!this.s) return new Response("room not found", { status: 404 });
+    const user = JSON.parse(request.headers.get("X-User"));
+    this.invite = request.headers.get("X-Invite") || "";
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    this.ctx.acceptWebSocket(server, [String(user.id)]);
+    server.serializeAttachment({ uid: String(user.id), name: user.name, invite: this.invite });
+
+    const uid = String(user.id);
+    if (this.s.status === "lobby" && !this.s.players[uid]) {
+      this.s.players[uid] = { name: user.name, cards: [genCard()] };
+      await this.save();
+    } else if (this.s.players[uid]) {
+      this.s.players[uid].name = user.name;
+    }
+    this.broadcast();
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  isHost(uid) {
+    return String(this.s.host.id) === String(uid);
+  }
+
+  online(uid) {
+    return this.ctx.getWebSockets(String(uid)).length > 0;
+  }
+
+  viewFor(uid, invite) {
+    const s = this.s;
+    const players = Object.entries(s.players).map(([id, p]) => ({
+      id,
+      name: p.name,
+      cards: p.cards.length,
+      online: this.online(id),
+      host: this.isHost(id),
+    }));
+    return {
+      type: "state",
+      code: s.code,
+      invite,
+      status: s.status,
+      host: s.host,
+      isHost: this.isHost(uid),
+      players,
+      totalCards: players.reduce((a, p) => a + p.cards, 0),
+      drawn: s.drawn,
+      interval: s.interval,
+      lineWinners: s.lineWinners,
+      fullWinners: s.fullWinners,
+      me: s.players[uid] ? { id: uid, cards: s.players[uid].cards } : { id: uid, cards: [], spectator: true },
+      maxCards: MAX_CARDS,
+    };
+  }
+
+  send(ws, obj) {
+    try { ws.send(JSON.stringify(obj)); } catch {}
+  }
+
+  broadcast(extra) {
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment() || {};
+      this.send(ws, this.viewFor(a.uid, a.invite));
+      if (extra) this.send(ws, extra);
+    }
+  }
+
+  async webSocketMessage(ws, raw) {
+    const a = ws.deserializeAttachment() || {};
+    const uid = a.uid;
+    let m;
+    try { m = JSON.parse(raw); } catch { return; }
+    const s = this.s;
+    const err = (text) => this.send(ws, { type: "error", text });
+
+    switch (m.action) {
+      case "ping":
+        return this.send(ws, { type: "pong" });
+
+      case "setCards": {
+        if (s.status !== "lobby") return err("بازی شروع شده و کارت را نمی‌شود عوض کرد");
+        if (!s.players[uid]) return err("شما در این اتاق نیستید");
+        const n = Math.max(1, Math.min(MAX_CARDS, Number(m.count) || 1));
+        const cur = s.players[uid].cards;
+        if (n > cur.length) for (let i = cur.length; i < n; i++) cur.push(genCard());
+        else cur.length = n;
+        await this.save();
+        return this.broadcast();
+      }
+
+      case "reroll": {
+        if (s.status !== "lobby") return err("بعد از شروع بازی نمی‌شود کارت عوض کرد");
+        if (!s.players[uid]) return;
+        const cards = s.players[uid].cards;
+        const i = Number.isInteger(m.index) ? m.index : -1;
+        if (i >= 0 && i < cards.length) cards[i] = genCard();
+        else for (let k = 0; k < cards.length; k++) cards[k] = genCard();
+        await this.save();
+        return this.broadcast();
+      }
+
+      case "start": {
+        if (!this.isHost(uid)) return err("فقط مدیر اتاق می‌تواند بازی را شروع کند");
+        if (s.status !== "lobby") return;
+        const withCards = Object.values(s.players).filter((p) => p.cards.length > 0);
+        if (withCards.length < 1) return err("هنوز کسی کارت ندارد");
+        s.status = "running";
+        s.bag = shuffle(range(1, 90));
+        s.drawn = [];
+        s.startedAt = Date.now();
+        await this.save();
+        await this.ctx.storage.setAlarm(Date.now() + 3000);
+        return this.broadcast({ type: "event", kind: "start" });
+      }
+
+      case "pause": {
+        if (!this.isHost(uid) || s.status !== "running") return;
+        s.status = "paused";
+        await this.ctx.storage.deleteAlarm();
+        await this.save();
+        return this.broadcast({ type: "event", kind: "pause" });
+      }
+
+      case "resume": {
+        if (!this.isHost(uid) || s.status !== "paused") return;
+        s.status = "running";
+        await this.save();
+        await this.ctx.storage.setAlarm(Date.now() + 1500);
+        return this.broadcast({ type: "event", kind: "resume" });
+      }
+
+      case "speed": {
+        if (!this.isHost(uid)) return;
+        s.interval = Math.max(2000, Math.min(15000, Number(m.ms) || DEFAULT_INTERVAL));
+        await this.save();
+        return this.broadcast();
+      }
+
+      case "claim":
+        return this.claim(ws, uid, m.kind === "full" ? "full" : "line");
+
+      case "newGame": {
+        // مدیر بعد از پایان، همان اتاق را برای دست بعد آماده می‌کند
+        if (!this.isHost(uid) || s.status !== "ended") return;
+        s.status = "lobby";
+        s.bag = [];
+        s.drawn = [];
+        s.lineWinners = [];
+        s.fullWinners = [];
+        for (const p of Object.values(s.players)) p.cards = p.cards.map(() => genCard());
+        await this.save();
+        return this.broadcast({ type: "event", kind: "newGame" });
+      }
+    }
+  }
+
+  async claim(ws, uid, kind) {
+    const s = this.s;
+    const err = (text) => this.send(ws, { type: "claimResult", ok: false, kind, text });
+    if (s.status !== "running" && s.status !== "paused") return err("بازی در جریان نیست");
+    const p = s.players[uid];
+    if (!p) return err("شما کارت ندارید");
+    if (kind === "line" && s.lineWinners.length) return err("تک‌خط قبلاً گرفته شده");
+    if (kind === "full" && s.fullWinners.length) return err("دبرنا قبلاً گرفته شده");
+
+    const drawn = new Set(s.drawn);
+    let hit = -1;
+    p.cards.forEach((card, idx) => {
+      if (hit >= 0) return;
+      const ok =
+        kind === "line"
+          ? card.some((row) => rowNums(row).every((n) => drawn.has(n)))
+          : cardNums(card).every((n) => drawn.has(n));
+      if (ok) hit = idx;
+    });
+    if (hit < 0)
+      return err(kind === "line" ? "هنوز هیچ ردیفی کامل نشده" : "هنوز کارتی کامل نشده");
+
+    const win = { uid, name: p.name, card: hit + 1, at: Date.now(), afterNumbers: s.drawn.length };
+    if (kind === "line") s.lineWinners.push(win);
+    else {
+      s.fullWinners.push(win);
+      s.status = "ended";
+      await this.ctx.storage.deleteAlarm();
+    }
+    await this.save();
+    this.broadcast({ type: "event", kind: kind === "line" ? "lineWin" : "fullWin", win });
+
+    // پیام به مدیر اتاق
+    const label = kind === "line" ? "تک‌خط" : "دبرنا";
+    const t = new Date(win.at).toLocaleTimeString("fa-IR", { timeZone: "Asia/Tehran" });
+    await tg(this.env, "sendMessage", {
+      chat_id: s.host.id,
+      text: `🏆 ${label}!\nبرنده: ${win.name}\nاتاق: ${s.code}\nکارت شماره: ${win.card}\nبعد از ${win.afterNumbers} عدد\nساعت: ${t}`,
+    }).catch(() => {});
+  }
+
+  async alarm() {
+    const s = this.s;
+    if (!s || s.status !== "running") return;
+    if (s.bag.length === 0) {
+      s.status = "ended";
+      await this.save();
+      return this.broadcast({ type: "event", kind: "bagEmpty" });
+    }
+    const n = s.bag.pop();
+    s.drawn.push(n);
+    await this.save();
+    this.broadcast({ type: "draw", n, count: s.drawn.length });
+    await this.ctx.storage.setAlarm(Date.now() + s.interval);
+  }
+
+  async webSocketClose(ws) {
+    try { ws.close(); } catch {}
+    this.broadcast();
+  }
+  async webSocketError() {
+    this.broadcast();
+  }
+}
