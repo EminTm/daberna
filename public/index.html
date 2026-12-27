@@ -114,6 +114,15 @@
   .board span.d{background:radial-gradient(circle at 40% 32%,#f8e4bd,#e2bd84 60%,#c9985a);color:#3b2210;font-weight:900;box-shadow:0 2px 0 #b07a42}
   details summary{cursor:pointer;color:var(--ochre);font-weight:700}
   .hidden{display:none!important}
+  .uname{font-size:11px;color:var(--hint);direction:ltr;text-align:right}
+  .warnb{font-size:11px;color:#ffcf6b;margin-right:4px}
+  .acts{display:flex;gap:10px;margin-top:6px;flex-wrap:wrap}
+  button.mini{padding:5px 9px;font-size:12px;border-radius:8px;background:rgba(243,234,214,.10);border:1px solid rgba(214,178,98,.45);color:var(--tx);box-shadow:none}
+  button.mini::before,button.mini::after{display:none}
+  .stepper.sm{gap:6px}.stepper.sm b{font-size:16px;min-width:18px}
+  .stepper.sm button{width:30px;height:30px;font-size:16px;padding:0}
+  .toggles{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+  button.on{background:rgba(214,178,98,.25);border-color:var(--ochre);color:var(--ochre)}
   label.sw{display:flex;align-items:center;gap:8px}
   .icon-btn{background:none;border:0;box-shadow:none;padding:4px 8px;font-size:20px}
   .icon-btn::before,.icon-btn::after{display:none}
@@ -211,7 +220,7 @@ async function home(){
 }
 
 // ---- اتصال به اتاق ----
-let ws, S = null, retry = 0, pingT;
+let ws, S = null, retry = 0, pingT, kickedOut = false;
 let marks = {};      // "cardIdx-r-c" -> true
 let autoMark = localStorage.getItem("autoMark") !== "0";
 
@@ -222,6 +231,7 @@ function connect(){
   ws.onmessage = (e) => onMsg(JSON.parse(e.data));
   ws.onclose = (e) => {
     clearInterval(pingT);
+    if (kickedOut) return;
     if (!S && retry >= 2) { $app.innerHTML = `<h1>دبرنا</h1><div class="box">اتاق پیدا نشد یا لینک نامعتبر است.</div><button class="big ghost" onclick="location.href=location.pathname">بازگشت</button>`; return; }
     const t = Math.min(10000, 800 * Math.pow(1.6, retry++));
     setTimeout(connect, t);
@@ -248,14 +258,23 @@ function onMsg(m){
     if (m.kind === "bagEmpty") toast("همه اعداد کشیده شد");
   } else if (m.type === "claimResult"){
     haptic("err"); toast(m.text);
-  } else if (m.type === "error"){
+  } else if (m.type === "error" || m.type === "notice"){
     toast(m.text);
+  } else if (m.type === "warn"){
+    haptic("err"); toast(m.text, 4500);
+    try{ tg && tg.showAlert && tg.showAlert(m.text); }catch{}
+  } else if (m.type === "kicked"){
+    kickedOut = true;
+    const msg = m.text || (m.reason === "banned" ? "شما از این اتاق مسدود شده‌اید" : m.reason === "closed" ? "ورود به این اتاق بسته شده" : "از اتاق حذف شدید");
+    document.getElementById("bar")?.remove();
+    $app.innerHTML = `<h1>دبرنا</h1><div class="box" style="text-align:center">${esc(msg)}</div><button class="big ghost" onclick="location.href=location.pathname">بازگشت</button>`;
   }
 }
 
 function loadMarks(){ try{ marks = JSON.parse(localStorage.getItem("marks_"+roomCode) || "{}"); }catch{ marks = {}; } }
 function saveMarks(){ localStorage.setItem("marks_"+roomCode, JSON.stringify(marks)); }
 let fresh = new Set();
+let plistOpen = false;
 function applyAuto(){
   const d = new Set(S.drawn); let added = 0;
   (S.me.cards||[]).forEach((card,ci)=>card.forEach((row,r)=>row.forEach((n,c)=>{
@@ -275,13 +294,21 @@ function cardHtml(card, ci, inGame){
     const cls = ["cell", marks[k] ? "mark" : "", fresh.has(k) ? "new" : "", (inGame && d.has(n)) ? "drawn" : ""].join(" ");
     return `<div class="${cls}" data-k="${k}" data-n="${n}">${n}</div>`;
   }).join("")).join("");
-  const reroll = S.status === "lobby" ? `<span data-reroll="${ci}">🔄 عوض کن</span>` : "";
+  const reroll = S.status === "lobby" && !(S.cardsLocked && !S.isHost) ? `<span data-reroll="${ci}">🔄 عوض کن</span>` : "";
   return `<div class="card"><div class="ttl"><span>کارت ${fa(ci+1)}</span>${reroll}</div><div class="grid">${cells}</div></div>`;
 }
 
 function playersTable(){
+  const canEdit = S.isHost && S.status === "lobby";
   return `<table><tr><th>بازیکن</th><th>کارت</th></tr>${S.players.map(p=>`
-    <tr><td><span class="dot ${p.online?"on":""}"></span>${esc(p.name)} ${p.host?"👑":""}</td><td>${fa(p.cards)}</td></tr>`).join("")}
+    <tr><td><span class="dot ${p.online?"on":""}"></span>${esc(p.name)} ${p.host?"👑":""}
+      ${p.username?`<div class="uname">@${esc(p.username)}</div>`:""}
+      ${p.warns?`<span class="warnb">⚠️${fa(p.warns)}</span>`:""}
+      ${S.isHost && !p.host ? `<div class="acts">
+        <button class="mini" data-act="warn" data-uid="${p.id}">⚠️ اخطار</button>
+        <button class="mini" data-act="kick" data-uid="${p.id}">❌ حذف</button>
+        <button class="mini" data-act="ban" data-uid="${p.id}">⛔ مسدود</button></div>` : ""}</td>
+      <td>${canEdit ? `<div class="stepper sm"><button class="mini" data-act="dec" data-uid="${p.id}" data-n="${p.cards}">−</button><b>${fa(p.cards)}</b><button class="mini" data-act="inc" data-uid="${p.id}" data-n="${p.cards}">+</button></div>` : fa(p.cards)}</td></tr>`).join("")}
     <tr><th>جمع</th><th>${fa(S.totalCards)}</th></tr></table>`;
 }
 
@@ -300,14 +327,17 @@ function render(newDraw){
     h += `<div class="box"><div class="row"><div><div class="hint">کد اتاق</div><div class="code">${esc(S.code)}</div></div><div class="sp"></div>
       ${S.isHost ? `<button class="ghost" id="copy">📋 کپی لینک</button><button id="share">📤 ارسال</button>` : ""}</div></div>`;
     if (!S.me.spectator){
+      const lockedForMe = S.cardsLocked && !S.isHost;
       h += `<div class="box"><div class="row"><div>تعداد کارت‌های من</div><div class="sp"></div>
-        <div class="stepper"><button id="minus">−</button><b>${fa(myCards.length)}</b><button id="plus">+</button></div></div>
-        <div class="hint" style="margin-top:6px">حداکثر ${fa(S.maxCards)} کارت. روی «عوض کن» بزنی کارت جدید می‌گیری.</div></div>`;
+        <div class="stepper"><button id="minus" ${lockedForMe?"disabled":""}>−</button><b>${fa(myCards.length)}</b><button id="plus" ${lockedForMe?"disabled":""}>+</button></div></div>
+        <div class="hint" style="margin-top:6px">${lockedForMe ? "🔒 مدیر کارت‌ها را قفل کرده" : `حداکثر ${fa(S.maxCards)} کارت. روی «عوض کن» بزنی کارت جدید می‌گیری.`}</div></div>`;
     }
     h += `<div class="box"><b>بازیکن‌ها (${fa(S.players.length)})</b>${playersTable()}</div>`;
     if (S.isHost){
       h += `<div class="box"><div class="row"><div>سرعت اعلام عدد</div><div class="sp"></div>
-        <select id="speed" style="padding:8px;border-radius:8px;font:inherit">${[3,4,5,7,10].map(s=>`<option value="${s*1000}" ${S.interval===s*1000?"selected":""}>هر ${fa(s)} ثانیه</option>`).join("")}</select></div></div>
+        <select id="speed" style="padding:8px;border-radius:8px;font:inherit">${[3,4,5,7,10].map(s=>`<option value="${s*1000}" ${S.interval===s*1000?"selected":""}>هر ${fa(s)} ثانیه</option>`).join("")}</select></div>
+        <div class="toggles"><button class="mini ${S.cardsLocked?"on":""}" id="lockCards">${S.cardsLocked?"🔒 کارت‌ها قفل است":"🔓 قفل کارت‌ها"}</button>
+        <button class="mini ${S.roomClosed?"on":""}" id="lockRoom">${S.roomClosed?"🚪 ورود بسته است":"🚪 بستن ورود"}</button></div></div>
         <button class="big okb" id="start" ${S.totalCards<1?"disabled":""}>▶️ شروع بازی</button>`;
     } else {
       h += `<div class="box hint" style="text-align:center">منتظر شروع بازی توسط مدیر… ⏳</div>`;
@@ -329,7 +359,8 @@ function render(newDraw){
       <div class="sp"></div>
       <label class="sw"><input type="checkbox" id="auto" ${autoMark?"checked":""}> نخود خودکار</label>
       <button class="icon-btn" id="snd">${soundOn?"🔊":"🔇"}</button></div>
-      ${S.isHost ? `<div class="box hidden" id="plist">${playersTable()}</div>` : ""}`;
+      ${S.isHost ? `<div class="box ${plistOpen?"":"hidden"}" id="plist">${playersTable()}
+        <div class="toggles"><button class="mini ${S.roomClosed?"on":""}" id="lockRoom">${S.roomClosed?"🚪 ورود بسته است":"🚪 بستن ورود"}</button></div></div>` : ""}`;
     h += myCards.map((c,i)=>cardHtml(c,i,true)).join("");
     h += `<details class="box"><summary>جدول اعداد کشیده‌شده</summary><div class="board" style="margin-top:8px">${
       Array.from({length:90},(_,i)=>i+1).map(n=>`<span class="${S.drawn.includes(n)?"d":""}">${n}</span>`).join("")}</div></details>`;
@@ -360,7 +391,19 @@ function bind(){
   on("resume",() => send({action:"resume"}));
   on("newGame",() => send({action:"newGame"}));
   on("snd", () => { soundOn = !soundOn; localStorage.setItem("sound", soundOn?"1":"0"); const b=document.getElementById("snd"); if(b) b.textContent = soundOn?"🔊":"🔇"; if(soundOn) woodSound(); });
-  on("showPlayers", () => document.getElementById("plist").classList.toggle("hidden"));
+  on("showPlayers", () => { plistOpen = !plistOpen; document.getElementById("plist").classList.toggle("hidden", !plistOpen); });
+  on("lockCards", () => send({action:"lockCards", on: !S.cardsLocked}));
+  on("lockRoom", () => send({action:"lockRoom", on: !S.roomClosed}));
+  document.querySelectorAll("[data-act]").forEach(el => el.onclick = () => {
+    const uid = el.dataset.uid, act = el.dataset.act, n = Number(el.dataset.n||0);
+    const p = S.players.find(x => x.id === uid); const nm = p ? p.name : "";
+    if (act === "inc") return send({action:"hostSetCards", uid, count: n + 1});
+    if (act === "dec") return send({action:"hostSetCards", uid, count: n - 1});
+    if (act === "warn") return send({action:"warn", uid});
+    const q = act === "ban" ? `${nm} از این اتاق مسدود شود؟` : `${nm} از اتاق حذف شود؟`;
+    const go = () => send({action: act, uid});
+    if (tg && tg.showConfirm) tg.showConfirm(q, ok => ok && go()); else if (confirm(q)) go();
+  });
   on("copy", async () => { try{ await navigator.clipboard.writeText(S.invite); toast("لینک کپی شد ✅"); }catch{ prompt("لینک اتاق:", S.invite); } });
   on("share", () => {
     const u = `https://t.me/share/url?url=${encodeURIComponent(S.invite)}&text=${encodeURIComponent("بیا دبرنا بازی کنیم 🎲")}`;
