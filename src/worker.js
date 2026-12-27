@@ -154,7 +154,7 @@ export default {
         if (!user) return new Response("auth", { status: 401 });
         const stub = env.ROOM.get(env.ROOM.idFromName(code));
         const headers = new Headers(request.headers);
-        headers.set("X-User", JSON.stringify({ id: user.id, name: displayName(user) }));
+        headers.set("X-User", JSON.stringify({ id: user.id, name: displayName(user), username: user.username || "" }));
         headers.set("X-Invite", inviteLink(env, url.origin, code));
         return stub.fetch(new Request(request.url, { headers }));
       }
@@ -228,6 +228,9 @@ export class Room extends DurableObject {
       interval: DEFAULT_INTERVAL,
       lineWinners: [],
       fullWinners: [],
+      banned: [],
+      cardsLocked: false,
+      roomClosed: false,
       createdAt: Date.now(),
     };
     await this.save();
@@ -240,15 +243,28 @@ export class Room extends DurableObject {
     this.invite = request.headers.get("X-Invite") || "";
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
-    this.ctx.acceptWebSocket(server, [String(user.id)]);
-    server.serializeAttachment({ uid: String(user.id), name: user.name, invite: this.invite });
-
     const uid = String(user.id);
-    if (this.s.status === "lobby" && !this.s.players[uid]) {
-      this.s.players[uid] = { name: user.name, cards: [genCard()] };
+    const s = this.s;
+    s.banned = s.banned || [];
+
+    // مسدود یا اتاق بسته
+    const isHost = this.isHost(uid);
+    if (!isHost && (s.banned.includes(uid) || (s.roomClosed && !s.players[uid]))) {
+      server.accept();
+      server.send(JSON.stringify({ type: "kicked", reason: s.banned.includes(uid) ? "banned" : "closed" }));
+      server.close(4001, "blocked");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    this.ctx.acceptWebSocket(server, [uid]);
+    server.serializeAttachment({ uid, name: user.name, invite: this.invite });
+
+    if (s.status === "lobby" && !s.players[uid]) {
+      s.players[uid] = { name: user.name, username: user.username || "", cards: [genCard()], warns: 0 };
       await this.save();
-    } else if (this.s.players[uid]) {
-      this.s.players[uid].name = user.name;
+    } else if (s.players[uid]) {
+      s.players[uid].name = user.name;
+      s.players[uid].username = user.username || "";
     }
     this.broadcast();
     return new Response(null, { status: 101, webSocket: client });
@@ -267,7 +283,9 @@ export class Room extends DurableObject {
     const players = Object.entries(s.players).map(([id, p]) => ({
       id,
       name: p.name,
+      username: p.username || "",
       cards: p.cards.length,
+      warns: p.warns || 0,
       online: this.online(id),
       host: this.isHost(id),
     }));
@@ -286,6 +304,8 @@ export class Room extends DurableObject {
       fullWinners: s.fullWinners,
       me: s.players[uid] ? { id: uid, cards: s.players[uid].cards } : { id: uid, cards: [], spectator: true },
       maxCards: MAX_CARDS,
+      cardsLocked: !!s.cardsLocked,
+      roomClosed: !!s.roomClosed,
     };
   }
 
@@ -316,6 +336,7 @@ export class Room extends DurableObject {
       case "setCards": {
         if (s.status !== "lobby") return err("بازی شروع شده و کارت را نمی‌شود عوض کرد");
         if (!s.players[uid]) return err("شما در این اتاق نیستید");
+        if (s.cardsLocked && !this.isHost(uid)) return err("🔒 مدیر کارت‌ها را قفل کرده");
         const n = Math.max(1, Math.min(MAX_CARDS, Number(m.count) || 1));
         const cur = s.players[uid].cards;
         if (n > cur.length) for (let i = cur.length; i < n; i++) cur.push(genCard());
@@ -327,6 +348,7 @@ export class Room extends DurableObject {
       case "reroll": {
         if (s.status !== "lobby") return err("بعد از شروع بازی نمی‌شود کارت عوض کرد");
         if (!s.players[uid]) return;
+        if (s.cardsLocked && !this.isHost(uid)) return err("🔒 مدیر کارت‌ها را قفل کرده");
         const cards = s.players[uid].cards;
         const i = Number.isInteger(m.index) ? m.index : -1;
         if (i >= 0 && i < cards.length) cards[i] = genCard();
@@ -375,6 +397,60 @@ export class Room extends DurableObject {
       case "claim":
         return this.claim(ws, uid, m.kind === "full" ? "full" : "line");
 
+      // ---------- ابزارهای مدیر ----------
+      case "hostSetCards": {
+        if (!this.isHost(uid)) return;
+        if (s.status !== "lobby") return err("بعد از شروع بازی نمی‌شود کارت‌ها را تغییر داد");
+        const p = s.players[String(m.uid)];
+        if (!p) return;
+        const n = Math.max(1, Math.min(MAX_CARDS, Number(m.count) || 1));
+        if (n > p.cards.length) for (let i = p.cards.length; i < n; i++) p.cards.push(genCard());
+        else p.cards.length = n;
+        await this.save();
+        this.sendTo(m.uid, { type: "notice", text: `مدیر تعداد کارت‌های شما را ${n} کرد` });
+        return this.broadcast();
+      }
+
+      case "lockCards": {
+        if (!this.isHost(uid)) return;
+        s.cardsLocked = !!m.on;
+        await this.save();
+        return this.broadcast({ type: "notice", text: s.cardsLocked ? "🔒 کارت‌ها قفل شد" : "🔓 کارت‌ها باز شد" });
+      }
+
+      case "lockRoom": {
+        if (!this.isHost(uid)) return;
+        s.roomClosed = !!m.on;
+        await this.save();
+        return this.broadcast({ type: "notice", text: s.roomClosed ? "🚪 ورود به اتاق بسته شد" : "🚪 ورود به اتاق باز شد" });
+      }
+
+      case "warn": {
+        if (!this.isHost(uid)) return;
+        const target = String(m.uid);
+        const p = s.players[target];
+        if (!p || this.isHost(target)) return;
+        p.warns = (p.warns || 0) + 1;
+        await this.save();
+        if (p.warns >= 3) {
+          await this.removePlayer(target, false, "۳ اخطار گرفتی و از اتاق حذف شدی");
+          return this.broadcast({ type: "notice", text: `${p.name} با ۳ اخطار حذف شد` });
+        }
+        this.sendTo(target, { type: "warn", count: p.warns, text: `⚠️ اخطار ${p.warns} از ۳ از طرف مدیر` });
+        return this.broadcast();
+      }
+
+      case "kick":
+      case "ban": {
+        if (!this.isHost(uid)) return;
+        const target = String(m.uid);
+        if (this.isHost(target) || !s.players[target]) return;
+        const name = s.players[target].name;
+        await this.removePlayer(target, m.action === "ban",
+          m.action === "ban" ? "مدیر شما را از این اتاق مسدود کرد" : "مدیر شما را از اتاق حذف کرد");
+        return this.broadcast({ type: "notice", text: `${name} ${m.action === "ban" ? "مسدود" : "حذف"} شد` });
+      }
+
       case "newGame": {
         // مدیر بعد از پایان، همان اتاق را برای دست بعد آماده می‌کند
         if (!this.isHost(uid) || s.status !== "ended") return;
@@ -387,6 +463,21 @@ export class Room extends DurableObject {
         await this.save();
         return this.broadcast({ type: "event", kind: "newGame" });
       }
+    }
+  }
+
+  sendTo(uid, obj) {
+    for (const w of this.ctx.getWebSockets(String(uid))) this.send(w, obj);
+  }
+
+  async removePlayer(target, ban, text) {
+    const s = this.s;
+    delete s.players[target];
+    if (ban && !s.banned.includes(target)) s.banned.push(target);
+    await this.save();
+    for (const w of this.ctx.getWebSockets(target)) {
+      this.send(w, { type: "kicked", reason: ban ? "banned" : "kicked", text });
+      try { w.close(4000, "kicked"); } catch {}
     }
   }
 
@@ -427,7 +518,7 @@ export class Room extends DurableObject {
     const t = new Date(win.at).toLocaleTimeString("fa-IR", { timeZone: "Asia/Tehran" });
     await tg(this.env, "sendMessage", {
       chat_id: s.host.id,
-      text: `🏆 ${label}!\nبرنده: ${win.name}\nاتاق: ${s.code}\nکارت شماره: ${win.card}\nبعد از ${win.afterNumbers} عدد\nساعت: ${t}`,
+      text: `🏆 ${label}!\nبرنده: ${win.name}${p.username ? " (@" + p.username + ")" : ""}\nاتاق: ${s.code}\nکارت شماره: ${win.card} از ${p.cards.length} کارت\nبعد از ${win.afterNumbers} عدد\nساعت: ${t}`,
     }).catch(() => {});
   }
 
