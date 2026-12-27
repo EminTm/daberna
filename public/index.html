@@ -5,72 +5,153 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 <title>دبرنا</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
 <style>
   :root{
-    --bg: var(--tg-theme-bg-color,#0f1720);
-    --bg2: var(--tg-theme-secondary-bg-color,#1a2430);
-    --tx: var(--tg-theme-text-color,#eef2f6);
-    --hint: var(--tg-theme-hint-color,#8a99a8);
-    --btn: var(--tg-theme-button-color,#2ea6ff);
-    --btntx: var(--tg-theme-button-text-color,#fff);
-    --gold:#f5b301; --ok:#22c55e; --bad:#ef4444;
+    --red:#8e1c1f; --red2:#5e0f12; --indigo:#1f2a52; --ivory:#f3ead6; --ochre:#d49a2a; --brown:#4a2a14;
+    --tx:#f6eedc; --hint:#d9c7a3; --ok:#3f7d3a;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  body{margin:0;background:var(--bg);color:var(--tx);font-family:Vazirmatn,Tahoma,system-ui,sans-serif;font-size:15px}
-  .wrap{max-width:560px;margin:0 auto;padding:12px 12px 120px}
-  h1{font-size:22px;margin:6px 0 12px;text-align:center}
-  .box{background:var(--bg2);border-radius:14px;padding:12px;margin:10px 0}
+  html,body{min-height:100%}
+  body{margin:0;color:var(--tx);font-family:Vazirmatn,Tahoma,system-ui,sans-serif;font-size:15px;
+    background-color:#7a1216;
+    background-image:linear-gradient(rgba(60,8,10,.35),rgba(40,6,8,.55)),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150' viewBox='0 0 150 150'%3E%3Crect width='150' height='150' fill='%237a1216'/%3E%3Cg transform='translate(75 75)'%3E%3Cpolygon points='-26,-62 26,-62 62,-26 62,26 26,62 -26,62 -62,26 -62,-26' fill='%23e9dcc0'/%3E%3Cpolygon points='-22,-55 22,-55 55,-22 55,22 22,55 -22,55 -55,22 -55,-22' fill='%238e1c1f'/%3E%3Cpath d='M0,-46 L14,-14 46,0 14,14 0,46 -14,14 -46,0 -14,-14Z' fill='%231f2a52'/%3E%3Cpath d='M0,-28 L9,-9 28,0 9,9 0,28 -9,9 -28,0 -9,-9Z' fill='%23d49a2a'/%3E%3Cpath d='M0,-12 L12,0 0,12 -12,0Z' fill='%238e1c1f'/%3E%3Cg fill='%23d49a2a'%3E%3Crect x='-3' y='-60' width='6' height='6'/%3E%3Crect x='-3' y='54' width='6' height='6'/%3E%3Crect x='-60' y='-3' width='6' height='6'/%3E%3Crect x='54' y='-3' width='6' height='6'/%3E%3C/g%3E%3C/g%3E%3Cg fill='%231f2a52'%3E%3Cpath d='M0,0 L10,10 0,20 -10,10Z'/%3E%3Cpath d='M150,0 L160,10 150,20 140,10Z'/%3E%3Cpath d='M0,130 L10,140 0,150 -10,140Z'/%3E%3Cpath d='M150,130 L160,140 150,150 140,140Z'/%3E%3C/g%3E%3Cg fill='%23e9dcc0' opacity='.8'%3E%3Cpath d='M0,4 L6,10 0,16 -6,10Z'/%3E%3Cpath d='M150,4 L156,10 150,16 144,10Z'/%3E%3Cpath d='M0,134 L6,140 0,146 -6,140Z'/%3E%3Cpath d='M150,134 L156,140 150,146 144,140Z'/%3E%3C/g%3E%3C/svg%3E");
+    background-size:auto,150px 150px;background-attachment:fixed}
+  .kilim{height:16px;background:
+    repeating-linear-gradient(90deg,var(--red) 0 16px,var(--ochre) 16px 22px,var(--indigo) 22px 38px,var(--ivory) 38px 42px,var(--indigo) 42px 46px,var(--ochre) 46px 52px);
+    box-shadow:0 2px 6px rgba(0,0,0,.4)}
+  .wrap{max-width:560px;margin:0 auto;padding:10px 12px 130px}
+  h1{font-size:28px;margin:10px 0 6px;text-align:center;color:var(--ivory);font-weight:900;letter-spacing:1px;
+     text-shadow:0 2px 0 var(--red2),0 4px 10px rgba(0,0,0,.5)}
+  h1 small{display:block;font-size:12px;font-weight:400;color:var(--hint);letter-spacing:0}
+  .box{background:rgba(42,8,10,.78);border:1px solid rgba(212,154,42,.55);border-radius:14px;padding:12px;margin:10px 0;
+       box-shadow:0 4px 14px rgba(0,0,0,.35);backdrop-filter:blur(2px)}
   .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .sp{flex:1}
-  button{border:0;border-radius:12px;padding:11px 14px;font:inherit;font-weight:700;background:var(--btn);color:var(--btntx);cursor:pointer}
-  button.ghost{background:transparent;color:var(--btn);border:1px solid var(--btn)}
-  button.gold{background:var(--gold);color:#222}
-  button.okb{background:var(--ok)}
+  /* دکمه‌ها شبیه برچسب گلیم */
+  button{position:relative;border:0;border-radius:6px;padding:11px 18px;font:inherit;font-weight:800;color:var(--ivory);cursor:pointer;
+    background:repeating-linear-gradient(90deg,var(--indigo) 0 18px,#2b3768 18px 20px,var(--indigo) 20px 38px,var(--ochre) 38px 40px);
+    box-shadow:0 3px 0 rgba(0,0,0,.35),inset 0 0 0 2px rgba(243,234,214,.25)}
+  button::before,button::after{content:"";position:absolute;top:3px;bottom:3px;width:6px;
+    background:repeating-linear-gradient(0deg,var(--ivory) 0 2px,transparent 2px 4px)}
+  button::before{right:-6px} button::after{left:-6px}
+  button:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(0,0,0,.35)}
+  button.ghost{background:transparent;border:1px solid var(--ochre);color:var(--ochre);box-shadow:none}
+  button.ghost::before,button.ghost::after{display:none}
+  button.gold{color:var(--brown);background:repeating-linear-gradient(90deg,var(--ochre) 0 18px,#e3b04a 18px 20px,var(--ochre) 20px 38px,var(--red) 38px 40px)}
+  button.okb{background:repeating-linear-gradient(90deg,var(--red) 0 18px,#a52a2d 18px 20px,var(--red) 20px 38px,var(--ochre) 38px 40px)}
   button:disabled{opacity:.45}
-  .big{width:100%;padding:14px;font-size:17px}
+  .big{width:calc(100% - 12px);margin:6px;padding:15px;font-size:18px}
   .hint{color:var(--hint);font-size:13px}
-  .code{font-family:monospace;font-size:20px;letter-spacing:3px}
+  .code{font-family:monospace;font-size:22px;letter-spacing:4px;color:var(--ochre)}
+  input,select{background:var(--ivory);color:var(--brown)}
   table{width:100%;border-collapse:collapse}
-  td,th{padding:7px 4px;border-bottom:1px solid rgba(128,128,128,.2);text-align:right}
-  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--hint);margin-left:6px}
-  .dot.on{background:var(--ok)}
-  .stepper{display:flex;align-items:center;gap:10px}
-  .stepper b{font-size:22px;min-width:30px;text-align:center}
-  .stepper button{width:44px;height:44px;padding:0;font-size:22px}
-  .current{text-align:center}
-  .ball{display:inline-flex;align-items:center;justify-content:center;width:96px;height:96px;border-radius:50%;
-        background:radial-gradient(circle at 35% 30%,#fff 0,#ffd54a 30%,#f59e0b 100%);color:#1b1b1b;font-size:42px;font-weight:900;
-        box-shadow:0 6px 20px rgba(0,0,0,.35)}
-  .ball.pop{animation:pop .45s ease}
-  @keyframes pop{0%{transform:scale(.4)}70%{transform:scale(1.12)}100%{transform:scale(1)}}
-  .last{display:flex;gap:6px;justify-content:center;margin-top:10px;flex-wrap:wrap}
-  .last span{background:var(--bg);border-radius:50%;width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px}
-  .card{background:#fff;color:#1b1b1b;border-radius:10px;padding:6px;margin:10px 0;direction:ltr}
-  .card .ttl{direction:rtl;display:flex;justify-content:space-between;font-size:12px;color:#555;padding:0 2px 4px}
-  .grid{display:grid;grid-template-columns:repeat(9,1fr);gap:3px}
-  .cell{aspect-ratio:1/1.05;display:flex;align-items:center;justify-content:center;border-radius:6px;font-weight:800;font-size:clamp(11px,3.6vw,17px);background:#eef1f5;user-select:none}
-  .cell.empty{background:#d9dee5}
-  .cell.mark{background:#f5b301;color:#1b1b1b}
-  .cell.drawn:not(.mark){outline:2px dashed #f5b301}
-  .bar{position:fixed;left:0;right:0;bottom:0;background:var(--bg2);padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px;box-shadow:0 -4px 18px rgba(0,0,0,.25)}
-  .bar button{flex:1;padding:15px;font-size:17px}
-  .toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:12px;z-index:9;max-width:90%;text-align:center;opacity:0;transition:.25s}
+  td,th{padding:7px 4px;border-bottom:1px solid rgba(212,154,42,.25);text-align:right}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#777;margin-left:6px}
+  .dot.on{background:#7fd36b}
+  .stepper{display:flex;align-items:center;gap:14px}
+  .stepper b{font-size:24px;min-width:30px;text-align:center;color:var(--ochre)}
+  .stepper button{width:46px;height:46px;padding:0;font-size:24px}
+
+  /* مهره چوبی + کیسه */
+  .current{text-align:center;padding-top:16px}
+  .draw{position:relative;display:inline-block;width:170px;height:190px}
+  .token{position:absolute;left:50%;top:0;transform:translateX(-50%);width:112px;height:112px;border-radius:50%;z-index:2;
+    display:flex;align-items:center;justify-content:center;
+    background:
+      repeating-radial-gradient(circle at 50% 55%,rgba(90,50,20,.0) 0 5px,rgba(90,50,20,.18) 5px 6px),
+      radial-gradient(circle at 35% 28%,#f1c88d 0,#c98b4c 48%,#8a5427 100%);
+    box-shadow:0 8px 16px rgba(0,0,0,.45),inset 0 0 0 7px rgba(90,50,20,.25),inset 0 0 0 9px rgba(255,230,190,.25),inset 0 -6px 10px rgba(60,30,10,.45)}
+  .token b{font-size:46px;font-weight:900;color:#5a3214;
+    text-shadow:0 1px 0 rgba(255,235,200,.55),0 -1px 0 rgba(40,20,5,.6)}
+  .token.pop{animation:rise .6s cubic-bezier(.2,1.4,.4,1)}
+  @keyframes rise{0%{transform:translate(-50%,70px) scale(.5);opacity:0}100%{transform:translate(-50%,0) scale(1);opacity:1}}
+  .bag{position:absolute;left:0;right:0;bottom:0;width:170px;height:110px;z-index:1}
+  .last{display:flex;gap:6px;justify-content:center;margin-top:12px;flex-wrap:wrap}
+  .last span,.disc{width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+    font-weight:800;font-size:13px;color:#5a3214;
+    background:radial-gradient(circle at 35% 28%,#f1c88d,#c98b4c 55%,#8a5427);box-shadow:0 2px 4px rgba(0,0,0,.4)}
+
+  /* کارت: پارچه عاجی با حاشیه فرشی */
+  .card{color:var(--brown);border-radius:6px;padding:7px;margin:12px 0;direction:ltr;
+    background:
+      repeating-linear-gradient(0deg,rgba(120,90,50,.05) 0 1px,transparent 1px 3px),
+      repeating-linear-gradient(90deg,rgba(120,90,50,.05) 0 1px,transparent 1px 3px),var(--ivory);
+    border:7px solid transparent;
+    border-image:repeating-linear-gradient(45deg,var(--red) 0 6px,var(--indigo) 6px 12px,var(--ochre) 12px 15px,var(--red) 15px 21px) 7;
+    box-shadow:0 6px 16px rgba(0,0,0,.45)}
+  .card .ttl{direction:rtl;display:flex;justify-content:space-between;font-size:12px;color:#7a5a3a;padding:0 2px 5px}
+  .card .ttl span[data-reroll]{color:var(--red);font-weight:700;cursor:pointer}
+  .grid{display:grid;grid-template-columns:repeat(9,1fr);gap:0;border:1.5px solid #6b4423}
+  .cell{position:relative;aspect-ratio:1/1.08;display:flex;align-items:center;justify-content:center;
+    border:1px solid rgba(107,68,35,.45);font-weight:900;font-size:clamp(12px,3.8vw,18px);user-select:none;color:var(--brown)}
+  .cell.empty{background:repeating-linear-gradient(45deg,rgba(142,28,31,.10) 0 4px,transparent 4px 8px)}
+  .cell.drawn:not(.mark){background:rgba(212,154,42,.28)}
+  /* نخود */
+  .cell.mark::after{content:"";position:absolute;width:74%;height:68%;border-radius:52% 48% 46% 54% / 55% 50% 50% 45%;
+    background:radial-gradient(circle at 34% 30%,#fbebc6 0,#e3bf86 45%,#b88a52 100%);
+    box-shadow:0 2px 2px rgba(0,0,0,.35),inset -2px -2px 3px rgba(90,55,20,.25)}
+  .cell.mark.new::after{animation:drop .3s ease-out}
+  .cell.mark::before{content:"";position:absolute;z-index:1;width:16%;height:16%;border-radius:50%;
+    top:24%;left:40%;background:rgba(150,105,55,.55)}
+  @keyframes drop{0%{transform:translateY(-14px) scale(1.35);opacity:0}100%{transform:none;opacity:1}}
+
+  .bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:flex;gap:18px;
+    background:linear-gradient(rgba(60,8,10,.0),rgba(60,8,10,.95) 30%);}
+  .bar button{flex:1;padding:16px;font-size:18px}
+  .toast{position:fixed;top:22px;left:50%;transform:translateX(-50%);background:var(--ivory);color:var(--brown);font-weight:700;
+    padding:10px 18px;border-radius:10px;border:2px solid var(--ochre);z-index:9;max-width:90%;text-align:center;opacity:0;transition:.25s;box-shadow:0 6px 16px rgba(0,0,0,.4)}
   .toast.show{opacity:1}
-  .win{background:linear-gradient(135deg,#f5b301,#ff8a00);color:#1b1b1b;border-radius:14px;padding:12px;margin:10px 0;font-weight:800;text-align:center}
-  .board{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;direction:ltr}
-  .board span{font-size:11px;text-align:center;padding:4px 0;border-radius:5px;background:var(--bg)}
-  .board span.d{background:var(--gold);color:#1b1b1b;font-weight:800}
+  .win{background:linear-gradient(135deg,#e3b04a,var(--ochre));color:var(--brown);border-radius:10px;padding:12px;margin:10px 0;
+    font-weight:900;text-align:center;border:2px solid var(--ivory);box-shadow:0 4px 12px rgba(0,0,0,.4)}
+  .board{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;direction:ltr}
+  .board span{font-size:11px;text-align:center;padding:4px 0;border-radius:50%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;
+    background:rgba(243,234,214,.12);color:var(--hint)}
+  .board span.d{background:radial-gradient(circle at 35% 28%,#f1c88d,#c98b4c 55%,#8a5427);color:#5a3214;font-weight:800}
+  details summary{cursor:pointer;color:var(--ochre);font-weight:700}
   .hidden{display:none!important}
   label.sw{display:flex;align-items:center;gap:8px}
+  .icon-btn{background:none;border:0;box-shadow:none;padding:4px 8px;font-size:20px}
+  .icon-btn::before,.icon-btn::after{display:none}
 </style>
 </head>
 <body>
-<div class="wrap" id="app"><h1>🎲 دبرنا</h1><div class="box hint">در حال بارگذاری…</div></div>
+<div class="kilim"></div>
+<div class="wrap" id="app"><h1>دبرنا<small>بازی نوستالژی شب‌نشینی</small></h1><div class="box hint">در حال بارگذاری…</div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 const tg = window.Telegram && window.Telegram.WebApp;
-if (tg) { tg.ready(); tg.expand(); }
+if (tg) { tg.ready(); tg.expand(); try{ tg.setHeaderColor("#5e0f12"); tg.setBackgroundColor("#7a1216"); }catch{} }
+
+// ---- صدا (بدون فایل؛ با WebAudio) ----
+let soundOn = localStorage.getItem("sound") !== "0";
+let actx;
+function audio(){ if(!actx){ try{ actx = new (window.AudioContext||window.webkitAudioContext)(); }catch{} } if(actx && actx.state==="suspended") actx.resume(); return actx; }
+function knock(freq=180, dur=0.12, vol=0.5){
+  if(!soundOn) return; const a=audio(); if(!a) return;
+  const t0=a.currentTime, o=a.createOscillator(), g=a.createGain(), f=a.createBiquadFilter();
+  o.type="triangle"; o.frequency.setValueAtTime(freq,t0); o.frequency.exponentialRampToValueAtTime(freq*0.55,t0+dur);
+  f.type="lowpass"; f.frequency.value=freq*6;
+  g.gain.setValueAtTime(vol,t0); g.gain.exponentialRampToValueAtTime(0.001,t0+dur);
+  o.connect(f); f.connect(g); g.connect(a.destination); o.start(t0); o.stop(t0+dur+0.02);
+}
+const woodSound = () => { knock(170,0.16,0.6); setTimeout(()=>knock(240,0.08,0.35),70); };
+const peaSound  = () => knock(900,0.05,0.25);
+document.addEventListener("touchstart", audio, {once:true});
+document.addEventListener("click", audio, {once:true});
+
+const BAG = `<svg class="bag" viewBox="0 0 170 110" xmlns="http://www.w3.org/2000/svg">
+  <defs><pattern id="cp" width="22" height="22" patternUnits="userSpaceOnUse">
+    <rect width="22" height="22" fill="#8e1c1f"/><path d="M11 2 L20 11 11 20 2 11Z" fill="#1f2a52"/>
+    <path d="M11 6 L16 11 11 16 6 11Z" fill="#d49a2a"/><circle cx="11" cy="11" r="2" fill="#f3ead6"/></pattern></defs>
+  <path d="M28 26 Q14 64 22 92 Q85 116 148 92 Q156 64 142 26 Q85 40 28 26Z" fill="url(#cp)" stroke="#3d0a0c" stroke-width="3"/>
+  <path d="M24 84 Q85 104 146 84" stroke="#f3ead6" stroke-width="3" fill="none" stroke-dasharray="4 4" opacity=".7"/>
+  <path d="M26 28 Q85 44 144 28" stroke="#e9dcc0" stroke-width="6" fill="none" stroke-linecap="round"/>
+  <path d="M26 28 Q85 44 144 28" stroke="#b89a6a" stroke-width="2" fill="none" stroke-dasharray="3 5"/>
+  <path d="M140 30 Q160 44 150 64" stroke="#e9dcc0" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <path d="M150 64 l-5 12 M150 64 l0 13 M150 64 l5 12" stroke="#e9dcc0" stroke-width="2"/>
+</svg>`;
 const qs = new URLSearchParams(location.search);
 
 // ---- هویت ----
@@ -98,12 +179,12 @@ async function api(path, body){
 // ---- صفحه خانه ----
 async function home(){
   if (!initData){
-    $app.innerHTML = `<h1>🎲 دبرنا</h1><div class="box">این بازی را باید از داخل تلگرام باز کنی.</div>`;
+    $app.innerHTML = `<h1>دبرنا<small>بازی نوستالژی شب‌نشینی</small></h1><div class="box">این بازی را باید از داخل تلگرام باز کنی.</div>`;
     return;
   }
   try{
     const me = await api("/api/me", {initData});
-    $app.innerHTML = `<h1>🎲 دبرنا</h1>
+    $app.innerHTML = `<h1>دبرنا<small>بازی نوستالژی شب‌نشینی</small></h1>
       <div class="box">سلام <b>${esc(me.user.name)}</b> 👋</div>
       ${me.isAdmin ? `<button class="big" id="create">➕ ساخت اتاق جدید</button>` :
         `<div class="box hint">برای بازی، لینک اتاق را از مدیر بگیر و روی آن بزن.</div>`}
@@ -121,7 +202,7 @@ async function home(){
       if (/^[A-Z0-9]{6}$/.test(v)) { roomCode = v; connect(); } else toast("کد ۶ حرفی را درست وارد کن");
     };
   }catch(e){
-    $app.innerHTML = `<h1>🎲 دبرنا</h1><div class="box">ورود ناموفق بود: ${esc(e.message)}</div>`;
+    $app.innerHTML = `<h1>دبرنا<small>بازی نوستالژی شب‌نشینی</small></h1><div class="box">ورود ناموفق بود: ${esc(e.message)}</div>`;
   }
 }
 
@@ -137,7 +218,7 @@ function connect(){
   ws.onmessage = (e) => onMsg(JSON.parse(e.data));
   ws.onclose = (e) => {
     clearInterval(pingT);
-    if (!S && retry >= 2) { $app.innerHTML = `<h1>🎲 دبرنا</h1><div class="box">اتاق پیدا نشد یا لینک نامعتبر است.</div><button class="big ghost" onclick="location.href=location.pathname">بازگشت</button>`; return; }
+    if (!S && retry >= 2) { $app.innerHTML = `<h1>دبرنا<small>بازی نوستالژی شب‌نشینی</small></h1><div class="box">اتاق پیدا نشد یا لینک نامعتبر است.</div><button class="big ghost" onclick="location.href=location.pathname">بازگشت</button>`; return; }
     const t = Math.min(10000, 800 * Math.pow(1.6, retry++));
     setTimeout(connect, t);
   };
@@ -152,7 +233,7 @@ function onMsg(m){
     if (autoMark) applyAuto();
     render(prevDrawn !== S.drawn.length);
   } else if (m.type === "draw"){
-    haptic();
+    haptic(); woodSound();
   } else if (m.type === "event"){
     if (m.kind === "start") { marks = {}; saveMarks(); toast("بازی شروع شد! 🎲"); }
     if (m.kind === "pause") toast("بازی متوقف شد ⏸");
@@ -170,10 +251,15 @@ function onMsg(m){
 
 function loadMarks(){ try{ marks = JSON.parse(localStorage.getItem("marks_"+roomCode) || "{}"); }catch{ marks = {}; } }
 function saveMarks(){ localStorage.setItem("marks_"+roomCode, JSON.stringify(marks)); }
+let fresh = new Set();
 function applyAuto(){
-  const d = new Set(S.drawn);
-  (S.me.cards||[]).forEach((card,ci)=>card.forEach((row,r)=>row.forEach((n,c)=>{ if(n!==null && d.has(n)) marks[`${ci}-${r}-${c}`]=true; })));
+  const d = new Set(S.drawn); let added = 0;
+  (S.me.cards||[]).forEach((card,ci)=>card.forEach((row,r)=>row.forEach((n,c)=>{
+    const k = `${ci}-${r}-${c}`;
+    if(n!==null && d.has(n) && !marks[k]) { marks[k]=true; fresh.add(k); added++; }
+  })));
   saveMarks();
+  if (added) setTimeout(peaSound, 350);
 }
 
 // ---- رندر ----
@@ -182,10 +268,10 @@ function cardHtml(card, ci, inGame){
   const cells = card.map((row,r)=>row.map((n,c)=>{
     if (n===null) return `<div class="cell empty"></div>`;
     const k = `${ci}-${r}-${c}`;
-    const cls = ["cell", marks[k] ? "mark" : "", (inGame && d.has(n)) ? "drawn" : ""].join(" ");
+    const cls = ["cell", marks[k] ? "mark" : "", fresh.has(k) ? "new" : "", (inGame && d.has(n)) ? "drawn" : ""].join(" ");
     return `<div class="${cls}" data-k="${k}" data-n="${n}">${n}</div>`;
   }).join("")).join("");
-  const reroll = S.status === "lobby" ? `<span style="color:#2ea6ff;cursor:pointer" data-reroll="${ci}">🔄 عوض کن</span>` : "";
+  const reroll = S.status === "lobby" ? `<span data-reroll="${ci}">🔄 عوض کن</span>` : "";
   return `<div class="card"><div class="ttl"><span>کارت ${fa(ci+1)}</span>${reroll}</div><div class="grid">${cells}</div></div>`;
 }
 
@@ -204,7 +290,7 @@ function winnersHtml(){
 
 function render(newDraw){
   const myCards = S.me.cards || [];
-  let h = `<h1>🎲 دبرنا</h1>`;
+  let h = `<h1>دبرنا<small>بازی نوستالژی شب‌نشینی</small></h1>`;
 
   if (S.status === "lobby"){
     h += `<div class="box"><div class="row"><div><div class="hint">کد اتاق</div><div class="code">${esc(S.code)}</div></div><div class="sp"></div>
@@ -227,7 +313,7 @@ function render(newDraw){
     const last = S.drawn[S.drawn.length-1];
     h += `<div class="box current">
       <div class="hint">عدد ${fa(S.drawn.length)} از ۹۰ ${S.status==="paused"?" — ⏸ متوقف":""}${S.status==="ended"?" — پایان":""}</div>
-      <div style="margin-top:8px"><span class="ball ${newDraw?"pop":""}">${last ? fa(last) : "—"}</span></div>
+      <div style="margin-top:8px"><div class="draw"><div class="token ${newDraw?"pop":""}"><b>${last ? fa(last) : "؟"}</b></div>${BAG}</div></div>
       <div class="last">${S.drawn.slice(-7,-1).reverse().map(n=>`<span>${fa(n)}</span>`).join("")}</div></div>`;
     h += winnersHtml();
     if (S.isHost){
@@ -238,12 +324,13 @@ function render(newDraw){
         <div class="box hidden" id="plist">${playersTable()}</div>`;
     }
     if (S.me.spectator) h += `<div class="box hint">بازی قبل از ورود شما شروع شده؛ فعلاً تماشاچی هستی.</div>`;
-    h += `<div class="box"><label class="sw"><input type="checkbox" id="auto" ${autoMark?"checked":""}> علامت‌زدن خودکار</label></div>`;
+    h += `<div class="box row"><label class="sw"><input type="checkbox" id="auto" ${autoMark?"checked":""}> نخود خودکار</label><div class="sp"></div><button class="icon-btn" id="snd">${soundOn?"🔊":"🔇"}</button></div>`;
     h += myCards.map((c,i)=>cardHtml(c,i,true)).join("");
     h += `<details class="box"><summary>جدول اعداد کشیده‌شده</summary><div class="board" style="margin-top:8px">${
       Array.from({length:90},(_,i)=>i+1).map(n=>`<span class="${S.drawn.includes(n)?"d":""}">${n}</span>`).join("")}</div></details>`;
   }
   $app.innerHTML = h;
+  fresh.clear();
 
   // دکمه‌های پایین صفحه در طول بازی
   let bar = document.getElementById("bar");
@@ -267,6 +354,7 @@ function bind(){
   on("pause", () => send({action:"pause"}));
   on("resume",() => send({action:"resume"}));
   on("newGame",() => send({action:"newGame"}));
+  on("snd", () => { soundOn = !soundOn; localStorage.setItem("sound", soundOn?"1":"0"); const b=document.getElementById("snd"); if(b) b.textContent = soundOn?"🔊":"🔇"; if(soundOn) woodSound(); });
   on("showPlayers", () => document.getElementById("plist").classList.toggle("hidden"));
   on("copy", async () => { try{ await navigator.clipboard.writeText(S.invite); toast("لینک کپی شد ✅"); }catch{ prompt("لینک اتاق:", S.invite); } });
   on("share", () => {
@@ -279,7 +367,7 @@ function bind(){
   if (S.status !== "lobby") document.querySelectorAll(".cell[data-k]").forEach(el => el.onclick = () => {
     const k = el.dataset.k;
     if (marks[k]) delete marks[k]; else marks[k] = true;
-    saveMarks(); el.classList.toggle("mark"); haptic();
+    saveMarks(); el.classList.toggle("mark"); el.classList.add("new"); haptic(); if (marks[k]) peaSound();
   });
 }
 
