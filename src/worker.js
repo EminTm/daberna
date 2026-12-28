@@ -221,6 +221,20 @@ export default {
         return json({ webhook: a, menuButton: b, groupCommands: c });
       }
 
+      // عکس کارت برنده (از گوشی برنده) → ارسال در گروه
+      if (path === "/api/winphoto" && request.method === "POST") {
+        const fd = await request.formData();
+        const user = await verifyInitData(fd.get("initData"), env);
+        if (!user) return json({ error: "auth" }, 401);
+        const code = String(fd.get("room") || "").toUpperCase();
+        if (!/^[A-Z0-9]{6}$/.test(code)) return json({ error: "bad room" }, 400);
+        const photo = fd.get("photo");
+        if (!photo || typeof photo === "string" || photo.size > 2_000_000) return json({ error: "bad photo" }, 400);
+        const stub = env.ROOM.get(env.ROOM.idFromName(code));
+        const ok = await stub.winPhoto(String(user.id), String(fd.get("token") || ""), await photo.arrayBuffer());
+        return json({ ok });
+      }
+
       if (path === "/api/health") return json({ ok: true });
 
       return env.ASSETS.fetch(request);
@@ -342,6 +356,24 @@ export class Room extends DurableObject {
       text: this.groupText(),
       reply_markup: this.groupKb(),
     }).catch(() => null);
+  }
+
+  async winPhoto(uid, token, buf) {
+    const s = this.s;
+    const req = s && s.photoReqs && s.photoReqs[token];
+    if (!req || req.uid !== uid || !s.group) return false;
+    delete s.photoReqs[token];
+    await this.save();
+    const g = s.group;
+    const form = new FormData();
+    form.append("chat_id", String(g.chatId));
+    if (g.threadId) form.append("message_thread_id", String(g.threadId));
+    if (g.msgId) form.append("reply_parameters", JSON.stringify({ message_id: g.msgId, allow_sending_without_reply: true }));
+    form.append("caption", req.caption);
+    form.append("photo", new Blob([buf], { type: "image/png" }), "card.png");
+    const r = await fetch(`https://api.telegram.org/bot${this.env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: form })
+      .then((x) => x.json()).catch(() => null);
+    return !!(r && r.ok);
   }
 
   async announceGroup(text) {
@@ -651,6 +683,16 @@ export class Room extends DurableObject {
     }).catch(() => {});
 
     if (s.group) {
+      // از گوشی برنده عکس کارت را بخواه (توکن یک‌بارمصرف)
+      const token = crypto.randomUUID();
+      s.photoReqs = s.photoReqs || {};
+      for (const [k, v] of Object.entries(s.photoReqs)) if (Date.now() - v.at > 120000) delete s.photoReqs[k];
+      s.photoReqs[token] = {
+        uid, at: Date.now(),
+        caption: `${kind === "line" ? "🏅 تک‌خط" : "🏆 دبرنا"} — ${win.name}${p.username ? " (@" + p.username + ")" : ""}\nکارت ${fa(win.card)} · اتاق ${s.code}`,
+      };
+      await this.save();
+      this.send(ws, { type: "winPhotoReq", token, kind, card: hit, afterNumbers: win.afterNumbers, code: s.code, name: win.name });
       await this.announceGroup(
         `${kind === "line" ? "🏅" : "🎉"} ${win.name}${p.username ? " (@" + p.username + ")" : ""} ${label} زد!\nکارت ${fa(win.card)} · بعد از ${fa(win.afterNumbers)} عدد`
       );
