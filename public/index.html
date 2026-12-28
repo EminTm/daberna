@@ -463,9 +463,12 @@ function render(newDraw){
   // دکمه‌های پایین صفحه در طول بازی
   let bar = document.getElementById("bar");
   if (bar) bar.remove();
-  if (S.status !== "lobby" && !S.me.spectator && S.status !== "ended"){
+  const grace = S.status === "ended" && S.graceLeft > 0 && !S.fullWinners.some(w => w.uid === S.me.id);
+  if (grace){ clearTimeout(window._gT); window._gT = setTimeout(() => { S.graceLeft = 0; render(false); }, S.graceLeft); }
+  if (S.status !== "lobby" && !S.me.spectator && (S.status !== "ended" || grace)){
     bar = document.createElement("div"); bar.className = "bar"; bar.id = "bar";
-    const lineTaken = S.lineWinners.length > 0;
+    const lw = S.lineWinners;
+    const lineTaken = lw.length > 0 && (lw[0].afterNumbers !== S.drawn.length || lw.some(w => w.uid === S.me.id));
     bar.innerHTML = `<button class="gold" id="cLine" ${lineTaken?"disabled":""}>${lineTaken?"تک‌خط گرفته شد":"🏅 تک‌خط"}</button><button class="okb" id="cFull">🏆 دبرنا!</button>`;
     document.body.appendChild(bar);
     document.getElementById("cLine").onclick = () => send({action:"claim", kind:"line"});
