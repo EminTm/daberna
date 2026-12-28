@@ -260,7 +260,7 @@ function onMsg(m){
     if (m.kind === "fullWin") { haptic("ok"); toast(`🏆 دبرنا: ${m.win.name}`, 5000); }
     if (m.kind === "bagEmpty") toast("همه اعداد کشیده شد");
   } else if (m.type === "winPhotoReq"){
-    sendWinPhoto(m).catch(()=>{});
+    sendWinPhoto(m).catch(e => toast("📸 خطای عکس: " + (e && e.message || e), 5000));
   } else if (m.type === "claimResult"){
     haptic("err"); toast(m.text);
   } else if (m.type === "error" || m.type === "notice"){
@@ -316,11 +316,23 @@ async function sendWinPhoto(m){
   }));
   x.textBaseline = "alphabetic"; x.direction = "rtl"; x.fillStyle = "#d6b262"; x.font = F(24);
   x.fillText("@EminDaberna_bot", W/2, H-34);
-  const blob = await new Promise(res => cv.toBlob(res, "image/png"));
-  if (!blob) return;
-  const fd = new FormData();
-  fd.append("initData", initData); fd.append("room", roomCode); fd.append("token", m.token); fd.append("photo", blob, "card.png");
-  await fetch("/api/winphoto", { method: "POST", body: fd });
+  let blob = null;
+  try{ blob = await new Promise(res => cv.toBlob(res, "image/png")); }catch{}
+  if (!blob){ const b = atob(cv.toDataURL("image/png").split(",")[1]); const u = new Uint8Array(b.length); for (let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); blob = new Blob([u], {type:"image/png"}); }
+  let last = "";
+  for (let i = 0; i < 3; i++){
+    const fd = new FormData();
+    fd.append("initData", initData); fd.append("room", roomCode); fd.append("token", m.token); fd.append("photo", blob, "card.png");
+    try{
+      const r = await fetch("/api/winphoto", { method: "POST", body: fd });
+      const d = await r.json().catch(()=>({}));
+      if (d.ok){ toast("📸 عکس کارت در گروه ارسال شد"); return; }
+      last = d.why || d.error || ("HTTP " + r.status);
+      if (last === "no-group" || last === "not-winner" || last === "no-token") break;
+    }catch(e){ last = String(e && e.message || e); }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  throw new Error(last);
 }
 function loadMarks(){ try{ marks = JSON.parse(localStorage.getItem("marks_"+roomCode) || "{}"); }catch{ marks = {}; } }
 function saveMarks(){ localStorage.setItem("marks_"+roomCode, JSON.stringify(marks)); }
