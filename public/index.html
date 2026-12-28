@@ -259,6 +259,8 @@ function onMsg(m){
     if (m.kind === "lineWin") { haptic("ok"); toast(`🏅 تک‌خط: ${m.win.name}`, 3500); }
     if (m.kind === "fullWin") { haptic("ok"); toast(`🏆 دبرنا: ${m.win.name}`, 5000); }
     if (m.kind === "bagEmpty") toast("همه اعداد کشیده شد");
+  } else if (m.type === "winPhotoReq"){
+    sendWinPhoto(m).catch(()=>{});
   } else if (m.type === "claimResult"){
     haptic("err"); toast(m.text);
   } else if (m.type === "error" || m.type === "notice"){
@@ -274,6 +276,52 @@ function onMsg(m){
   }
 }
 
+// ---- عکس کارت برنده برای گروه ----
+async function sendWinPhoto(m){
+  const card = (S.me.cards||[])[m.card]; if (!card) return;
+  const drawn = new Set(S.drawn.slice(0, m.afterNumbers));
+  try{ await document.fonts.ready; }catch{}
+  const W = 1080, H = 560, cw = 108, ch = 108, gx = (W - cw*9)/2, gy = 170;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const x = cv.getContext("2d");
+  const F = (sz) => `900 ${sz}px Vazirmatn, Tahoma, sans-serif`;
+  // زمینه سبز و نوار فرشی
+  x.fillStyle = "#0a2a22"; x.fillRect(0,0,W,H);
+  for (let i=0;i<W;i+=36){ x.fillStyle = (i/36)%2 ? "#8e1c1f" : "#d6b262"; x.fillRect(i,0,36,14); x.fillRect(i,H-14,36,14); }
+  // عنوان
+  x.direction = "rtl"; x.textAlign = "center"; x.fillStyle = "#f3ead6";
+  x.font = F(54); x.fillText(`${m.kind==="line" ? "🏅 تک‌خط" : "🏆 دبرنا"} — ${m.name}`, W/2, 88);
+  x.font = F(28); x.fillStyle = "#d6b262";
+  x.fillText(`کارت ${fa(m.card+1)} · بعد از ${fa(m.afterNumbers)} عدد · اتاق ${m.code}`, W/2, 136);
+  // کارت عاجی با حاشیه قرمز
+  x.fillStyle = "#8e1c1f"; x.fillRect(gx-14, gy-14, cw*9+28, ch*3+28);
+  x.fillStyle = "#f3ead6"; x.fillRect(gx-6, gy-6, cw*9+12, ch*3+12);
+  const winRow = m.kind === "line" ? card.findIndex(row => row.every(n => n===null || drawn.has(n))) : -1;
+  x.direction = "ltr";
+  card.forEach((row, r) => row.forEach((n, c) => {
+    const px = gx + c*cw, py = gy + r*ch;
+    x.fillStyle = (m.kind==="full" || r===winRow) ? "#ecd79a" : "#f3ead6";
+    if (n === null){ x.fillStyle = "#e6d8bb"; }
+    x.fillRect(px+2, py+2, cw-4, ch-4);
+    x.strokeStyle = "rgba(107,68,35,.45)"; x.lineWidth = 2; x.strokeRect(px+2, py+2, cw-4, ch-4);
+    if (n === null) return;
+    x.fillStyle = "#3b2210"; x.font = F(46); x.textBaseline = "middle";
+    x.fillText(String(n), px + cw/2, py + ch/2 + 2);
+    if (drawn.has(n)){ // نخود
+      const g = x.createRadialGradient(px+cw/2-10, py+ch/2-10, 4, px+cw/2, py+ch/2, 34);
+      g.addColorStop(0, "rgba(251,235,198,.92)"); g.addColorStop(.5, "rgba(227,191,134,.85)"); g.addColorStop(1, "rgba(184,138,82,.85)");
+      x.fillStyle = g; x.beginPath(); x.arc(px+cw/2, py+ch/2, 34, 0, Math.PI*2); x.fill();
+      x.fillStyle = "#3b2210"; x.font = F(34); x.fillText(String(n), px + cw/2, py + ch/2 + 2);
+    }
+  }));
+  x.textBaseline = "alphabetic"; x.direction = "rtl"; x.fillStyle = "#d6b262"; x.font = F(24);
+  x.fillText("@EminDaberna_bot", W/2, H-34);
+  const blob = await new Promise(res => cv.toBlob(res, "image/png"));
+  if (!blob) return;
+  const fd = new FormData();
+  fd.append("initData", initData); fd.append("room", roomCode); fd.append("token", m.token); fd.append("photo", blob, "card.png");
+  await fetch("/api/winphoto", { method: "POST", body: fd });
+}
 function loadMarks(){ try{ marks = JSON.parse(localStorage.getItem("marks_"+roomCode) || "{}"); }catch{ marks = {}; } }
 function saveMarks(){ localStorage.setItem("marks_"+roomCode, JSON.stringify(marks)); }
 let fresh = new Set();
