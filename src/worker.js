@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 const enc = new TextEncoder();
-const MAX_CARDS = 10;
+const MAX_CARDS = 100;
 const DEFAULT_INTERVAL = 5000; // فاصله بین اعداد (میلی‌ثانیه)
 
 // ---------- ابزارها ----------
@@ -99,7 +99,7 @@ const displayName = (u) =>
 
 function isAdmin(user, env) {
   const ids = String(env.ADMIN_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (ids.length === 0) return true; // اگر خالی باشد همه می‌توانند اتاق بسازند
+  // سخت‌گیرانه: اگر ADMIN_IDS خالی باشد هیچ‌کس نمی‌تواند اتاق بسازد
   return ids.includes(String(user.id));
 }
 
@@ -112,6 +112,10 @@ async function tg(env, method, body) {
   });
   return r.json().catch(() => null);
 }
+
+const FA = "۰۱۲۳۴۵۶۷۸۹";
+const fa = (n) => String(n).replace(/[0-9]/g, (d) => FA[d]);
+const GROUP_EDIT_GAP = 3000; // حداقل فاصله ویرایش پیام گروه (محدودیت تلگرام)
 
 function inviteLink(env, origin, code) {
   if (env.BOT_USERNAME && env.APP_SHORTNAME)
@@ -165,7 +169,28 @@ export default {
           return new Response("forbidden", { status: 403 });
         const update = await request.json();
         const msg = update.message;
-        if (msg && typeof msg.text === "string" && msg.text.startsWith("/start")) {
+        const isGroup = msg && (msg.chat.type === "group" || msg.chat.type === "supergroup");
+        if (isGroup && typeof msg.text === "string" && /^\/daberna(@\w+)?(\s|$)/i.test(msg.text)) {
+          const to = msg.text.split(/\s/)[0].split("@")[1];
+          if (to && env.BOT_USERNAME && to.toLowerCase() !== env.BOT_USERNAME.toLowerCase())
+            return new Response("ok");
+          const from = msg.from || {};
+          if (!isAdmin(from, env)) {
+            await tg(env, "sendMessage", {
+              chat_id: msg.chat.id,
+              message_thread_id: msg.message_thread_id,
+              reply_to_message_id: msg.message_id,
+              text: "⛔️ فقط مدیرهای دبرنا می‌توانند اتاق بسازند.",
+            });
+            return new Response("ok");
+          }
+          const code = roomCode();
+          const stub = env.ROOM.get(env.ROOM.idFromName(code));
+          await stub.init(code, { id: from.id, name: displayName(from) });
+          await stub.attachGroup(msg.chat.id, msg.message_thread_id || null, inviteLink(env, url.origin, code));
+          return new Response("ok");
+        }
+        if (msg && msg.chat && msg.chat.type === "private" && typeof msg.text === "string" && msg.text.startsWith("/start")) {
           const param = msg.text.split(" ")[1] || "";
           const appUrl = `${url.origin}/${/^[A-Z0-9]{6}$/i.test(param) ? `?room=${param.toUpperCase()}` : ""}`;
           await tg(env, "sendMessage", {
@@ -189,7 +214,11 @@ export default {
         const b = await tg(env, "setChatMenuButton", {
           menu_button: { type: "web_app", text: "دبرنا", web_app: { url: `${url.origin}/` } },
         });
-        return json({ webhook: a, menuButton: b });
+        const c = await tg(env, "setMyCommands", {
+          commands: [{ command: "daberna", description: "ساخت اتاق دبرنا در گروه (فقط مدیر)" }],
+          scope: { type: "all_group_chats" },
+        });
+        return json({ webhook: a, menuButton: b, groupCommands: c });
       }
 
       if (path === "/api/health") return json({ ok: true });
@@ -237,6 +266,95 @@ export class Room extends DurableObject {
     return { code };
   }
 
+  // ---------- حالت گروهی ----------
+  async attachGroup(chatId, threadId, invite) {
+    if (!this.s) return;
+    this.s.group = { chatId, threadId, msgId: null, invite, lastEdit: 0, pending: false };
+    await this.save();
+    await this.postGroup();
+  }
+
+  groupText() {
+    const s = this.s;
+    const ps = Object.values(s.players);
+    const cards = ps.reduce((a, p) => a + p.cards.length, 0);
+    const L = [`🎲 دبرنا — اتاق ${s.code}`, `میزبان: ${s.host.name}`];
+    if (s.status === "lobby") {
+      L.push(`👥 ${fa(ps.length)} نفر · 🃏 ${fa(cards)} کارت`);
+      L.push(s.roomClosed ? "🚪 ورود بسته است" : "⏳ منتظر شروع… برای ورود دکمه زیر را بزن");
+    } else {
+      const last = s.drawn[s.drawn.length - 1];
+      L.push(s.status === "ended" ? "🏁 بازی تمام شد" : s.status === "paused" ? "⏸ مکث" : "▶️ در حال بازی");
+      if (last) L.push(`🔵 آخرین عدد: ${fa(last)}`);
+      L.push(`📊 ${fa(s.drawn.length)} عدد از ۹۰ · 👥 ${fa(ps.length)} نفر · 🃏 ${fa(cards)} کارت`);
+      if (s.drawn.length) L.push("آمده‌ها: " + [...s.drawn].sort((a, b) => a - b).map(fa).join("، "));
+    }
+    for (const w of s.lineWinners || []) L.push(`🏅 تک‌خط: ${w.name}`);
+    for (const w of s.fullWinners || []) L.push(`🏆 دبرنا: ${w.name}`);
+    return L.join("\n");
+  }
+
+  groupKb() {
+    const s = this.s;
+    if (s.status === "ended") return { inline_keyboard: [[{ text: "🎮 باز کردن اتاق", url: s.group.invite }]] };
+    return { inline_keyboard: [[{ text: "🎮 ورود به بازی", url: s.group.invite }]] };
+  }
+
+  async postGroup() {
+    const g = this.s && this.s.group;
+    if (!g) return;
+    const r = await tg(this.env, "sendMessage", {
+      chat_id: g.chatId,
+      message_thread_id: g.threadId || undefined,
+      text: this.groupText(),
+      reply_markup: this.groupKb(),
+    }).catch(() => null);
+    if (r && r.ok) {
+      g.msgId = r.result.message_id;
+      g.lastEdit = Date.now();
+      g.pending = false;
+      await this.save();
+    }
+  }
+
+  // ویرایش پیام گروه با فاصله حداقل ۳ ثانیه؛ اگر زود بود، بعداً با alarm
+  async touchGroup(force) {
+    const g = this.s && this.s.group;
+    if (!g || !g.msgId) return;
+    const now = Date.now();
+    if (!force && now - g.lastEdit < GROUP_EDIT_GAP) {
+      if (!g.pending) {
+        g.pending = true;
+        await this.save();
+        if (this.s.status !== "running") {
+          const cur = await this.ctx.storage.getAlarm();
+          if (!cur) await this.ctx.storage.setAlarm(g.lastEdit + GROUP_EDIT_GAP);
+        }
+      }
+      return;
+    }
+    g.lastEdit = now;
+    g.pending = false;
+    await this.save();
+    await tg(this.env, "editMessageText", {
+      chat_id: g.chatId,
+      message_id: g.msgId,
+      text: this.groupText(),
+      reply_markup: this.groupKb(),
+    }).catch(() => null);
+  }
+
+  async announceGroup(text) {
+    const g = this.s && this.s.group;
+    if (!g) return;
+    await tg(this.env, "sendMessage", {
+      chat_id: g.chatId,
+      message_thread_id: g.threadId || undefined,
+      reply_to_message_id: g.msgId || undefined,
+      text,
+    }).catch(() => null);
+  }
+
   async fetch(request) {
     if (!this.s) return new Response("room not found", { status: 404 });
     const user = JSON.parse(request.headers.get("X-User"));
@@ -267,6 +385,7 @@ export class Room extends DurableObject {
       s.players[uid].username = user.username || "";
     }
     this.broadcast();
+    this.ctx.waitUntil(this.touchGroup());
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -322,6 +441,16 @@ export class Room extends DurableObject {
   }
 
   async webSocketMessage(ws, raw) {
+    await this.handleMessage(ws, raw);
+    let act = "";
+    try { act = JSON.parse(raw).action; } catch {}
+    if (["setCards", "hostSetCards", "lockRoom", "kick", "ban", "warn", "pause", "resume"].includes(act))
+      await this.touchGroup();
+    else if (act === "start") await this.touchGroup(true);
+    else if (act === "newGame" && this.s.group) await this.postGroup();
+  }
+
+  async handleMessage(ws, raw) {
     const a = ws.deserializeAttachment() || {};
     const uid = a.uid;
     let m;
@@ -520,20 +649,33 @@ export class Room extends DurableObject {
       chat_id: s.host.id,
       text: `🏆 ${label}!\nبرنده: ${win.name}${p.username ? " (@" + p.username + ")" : ""}\nاتاق: ${s.code}\nکارت شماره: ${win.card} از ${p.cards.length} کارت\nبعد از ${win.afterNumbers} عدد\nساعت: ${t}`,
     }).catch(() => {});
+
+    if (s.group) {
+      await this.announceGroup(
+        `${kind === "line" ? "🏅" : "🎉"} ${win.name}${p.username ? " (@" + p.username + ")" : ""} ${label} زد!\nکارت ${fa(win.card)} · بعد از ${fa(win.afterNumbers)} عدد`
+      );
+      await this.touchGroup(true);
+    }
   }
 
   async alarm() {
     const s = this.s;
-    if (!s || s.status !== "running") return;
+    if (!s) return;
+    if (s.status !== "running") {
+      if (s.group && s.group.pending) await this.touchGroup(true);
+      return;
+    }
     if (s.bag.length === 0) {
       s.status = "ended";
       await this.save();
-      return this.broadcast({ type: "event", kind: "bagEmpty" });
+      this.broadcast({ type: "event", kind: "bagEmpty" });
+      return this.touchGroup(true);
     }
     const n = s.bag.pop();
     s.drawn.push(n);
     await this.save();
     this.broadcast({ type: "draw", n, count: s.drawn.length });
+    await this.touchGroup();
     await this.ctx.storage.setAlarm(Date.now() + s.interval);
   }
 
