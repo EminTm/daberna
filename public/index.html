@@ -124,6 +124,9 @@
   .toggles{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
   button.on{background:rgba(214,178,98,.25);border-color:var(--ochre);color:var(--ochre)}
   label.sw{display:flex;align-items:center;gap:8px}
+  .ttl .left{font-size:12px;font-weight:700;color:#7d2a22;margin-inline-start:auto;margin-inline-end:8px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{font-size:12px;padding:4px 8px;border-radius:8px;background:rgba(243,234,214,.12);border:1px solid rgba(214,178,98,.35)}
   .icon-btn{background:none;border:0;box-shadow:none;padding:4px 8px;font-size:20px}
   .icon-btn::before,.icon-btn::after{display:none}
 </style>
@@ -286,6 +289,19 @@ function applyAuto(){
 }
 
 // ---- رندر ----
+const TOP_N = 3;
+let showAll = false;
+// چند عدد تا دبرنا و تا تک‌خط مانده
+function cardLeft(card, d){
+  let full = 0, line = 9;
+  card.forEach(row => { const left = row.filter(n => n !== null && !d.has(n)).length; full += left; line = Math.min(line, left); });
+  return { full, line };
+}
+function rankedCards(){
+  const d = new Set(S.drawn);
+  return (S.me.cards||[]).map((c,i)=>({c, i, ...cardLeft(c,d)}))
+    .sort((a,b)=> a.full - b.full || a.line - b.line || a.i - b.i);
+}
 function cardHtml(card, ci, inGame){
   const d = new Set(S.drawn);
   const cells = card.map((row,r)=>row.map((n,c)=>{
@@ -295,7 +311,9 @@ function cardHtml(card, ci, inGame){
     return `<div class="${cls}" data-k="${k}" data-n="${n}">${n}</div>`;
   }).join("")).join("");
   const reroll = S.status === "lobby" && !(S.cardsLocked && !S.isHost) ? `<span data-reroll="${ci}">🔄 عوض کن</span>` : "";
-  return `<div class="card"><div class="ttl"><span>کارت ${fa(ci+1)}</span>${reroll}</div><div class="grid">${cells}</div></div>`;
+  let badge = "";
+  if (inGame){ const L = cardLeft(card, d); badge = `<span class="left">${L.full===0?"✅ کامل":`${fa(L.full)} مانده`}${L.line===0?" · خط ✅":""}</span>`; }
+  return `<div class="card"><div class="ttl"><span>کارت ${fa(ci+1)}</span>${badge}${reroll}</div><div class="grid">${cells}</div></div>`;
 }
 
 function playersTable(){
@@ -329,7 +347,7 @@ function render(newDraw){
     if (!S.me.spectator){
       const lockedForMe = S.cardsLocked && !S.isHost;
       h += `<div class="box"><div class="row"><div>تعداد کارت‌های من</div><div class="sp"></div>
-        <div class="stepper"><button id="minus" ${lockedForMe?"disabled":""}>−</button><b>${fa(myCards.length)}</b><button id="plus" ${lockedForMe?"disabled":""}>+</button></div></div>
+        <div class="stepper"><button class="mini" id="minus10" ${lockedForMe?"disabled":""}>−۱۰</button><button id="minus" ${lockedForMe?"disabled":""}>−</button><b>${fa(myCards.length)}</b><button id="plus" ${lockedForMe?"disabled":""}>+</button><button class="mini" id="plus10" ${lockedForMe?"disabled":""}>+۱۰</button></div></div>
         <div class="hint" style="margin-top:6px">${lockedForMe ? "🔒 مدیر کارت‌ها را قفل کرده" : `حداکثر ${fa(S.maxCards)} کارت. روی «عوض کن» بزنی کارت جدید می‌گیری.`}</div></div>`;
     }
     h += `<div class="box"><b>بازیکن‌ها (${fa(S.players.length)})</b>${playersTable()}</div>`;
@@ -342,7 +360,10 @@ function render(newDraw){
     } else {
       h += `<div class="box hint" style="text-align:center">منتظر شروع بازی توسط مدیر… ⏳</div>`;
     }
-    h += myCards.map((c,i)=>cardHtml(c,i,false)).join("");
+    const shownL = showAll ? myCards : myCards.slice(0, TOP_N);
+    h += shownL.map((c,i)=>cardHtml(c,i,false)).join("");
+    if (myCards.length > TOP_N) h += `<div class="box row"><div class="hint">${showAll?"همه کارت‌ها نمایش داده شد":`+ ${fa(myCards.length-TOP_N)} کارت دیگر`}</div><div class="sp"></div>
+      ${!(S.cardsLocked && !S.isHost) ? `<button class="mini" id="rerollAll">🔄 همه را عوض کن</button>` : ""}<button class="mini" id="toggleAll">${showAll?"جمع کن":"نمایش همه"}</button></div>`;
   } else {
     const last = S.drawn[S.drawn.length-1];
     h += `<div class="box current">
@@ -361,7 +382,15 @@ function render(newDraw){
       <button class="icon-btn" id="snd">${soundOn?"🔊":"🔇"}</button></div>
       ${S.isHost ? `<div class="box ${plistOpen?"":"hidden"}" id="plist">${playersTable()}
         <div class="toggles"><button class="mini ${S.roomClosed?"on":""}" id="lockRoom">${S.roomClosed?"🚪 ورود بسته است":"🚪 بستن ورود"}</button></div></div>` : ""}`;
-    h += myCards.map((c,i)=>cardHtml(c,i,true)).join("");
+    const ranked = rankedCards();
+    const top = showAll ? ranked : ranked.slice(0, TOP_N);
+    if (myCards.length > TOP_N) h += `<div class="hint" style="text-align:center;margin:4px 0">${showAll?"همه کارت‌ها به ترتیب نزدیکی به برد":`${fa(TOP_N)} کارت نزدیک به برد از ${fa(myCards.length)} کارت`}</div>`;
+    h += top.map(x=>cardHtml(x.c, x.i, true)).join("");
+    if (myCards.length > TOP_N){
+      const rest = showAll ? [] : ranked.slice(TOP_N);
+      h += `<div class="box">${rest.length ? `<div class="chips">${rest.map(x=>`<span class="chip">کارت ${fa(x.i+1)}: ${fa(x.full)}</span>`).join("")}</div>` : ""}
+        <div class="row" style="margin-top:8px"><div class="hint">عدد روی هر کارت = تعداد مانده تا دبرنا</div><div class="sp"></div><button class="mini" id="toggleAll">${showAll?"فقط ۳ کارت":"نمایش همه"}</button></div></div>`;
+    }
     h += `<details class="box"><summary>جدول اعداد کشیده‌شده</summary><div class="board" style="margin-top:8px">${
       Array.from({length:90},(_,i)=>i+1).map(n=>`<span class="${S.drawn.includes(n)?"d":""}">${n}</span>`).join("")}</div></details>`;
   }
@@ -386,6 +415,10 @@ function bind(){
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   on("minus", () => send({action:"setCards", count: S.me.cards.length - 1}));
   on("plus",  () => send({action:"setCards", count: S.me.cards.length + 1}));
+  on("minus10", () => send({action:"setCards", count: Math.max(1, S.me.cards.length - 10)}));
+  on("plus10",  () => send({action:"setCards", count: Math.min(S.maxCards, S.me.cards.length + 10)}));
+  on("rerollAll", () => send({action:"reroll", index: -1}));
+  on("toggleAll", () => { showAll = !showAll; render(false); });
   on("start", () => send({action:"start"}));
   on("pause", () => send({action:"pause"}));
   on("resume",() => send({action:"resume"}));
