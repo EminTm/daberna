@@ -5,6 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 const enc = new TextEncoder();
+const GRACE_MS = 10000; // فرصت دبرنای هم‌زمان
 const MAX_CARDS = 100;
 const DEFAULT_INTERVAL = 5000; // فاصله بین اعداد (میلی‌ثانیه)
 
@@ -454,6 +455,7 @@ export class Room extends DurableObject {
       interval: s.interval,
       lineWinners: s.lineWinners,
       fullWinners: s.fullWinners,
+      graceLeft: s.status === "ended" ? Math.max(0, (s.graceUntil || 0) - Date.now()) : 0,
       me: s.players[uid] ? { id: uid, cards: s.players[uid].cards } : { id: uid, cards: [], spectator: true },
       maxCards: MAX_CARDS,
       cardsLocked: !!s.cardsLocked,
@@ -621,6 +623,7 @@ export class Room extends DurableObject {
         s.drawn = [];
         s.lineWinners = [];
         s.fullWinners = [];
+        s.graceUntil = 0;
         for (const p of Object.values(s.players)) p.cards = p.cards.map(() => genCard());
         await this.save();
         return this.broadcast({ type: "event", kind: "newGame" });
@@ -646,11 +649,16 @@ export class Room extends DurableObject {
   async claim(ws, uid, kind) {
     const s = this.s;
     const err = (text) => this.send(ws, { type: "claimResult", ok: false, kind, text });
-    if (s.status !== "running" && s.status !== "paused") return err("بازی در جریان نیست");
+    // بعد از اولین دبرنا چند ثانیه فرصت برای برنده‌های هم‌زمان (بدون عدد جدید)
+    const inGrace = s.status === "ended" && (s.graceUntil || 0) > Date.now();
+    if (s.status !== "running" && s.status !== "paused" && !inGrace) return err("بازی در جریان نیست");
     const p = s.players[uid];
     if (!p) return err("شما کارت ندارید");
-    if (kind === "line" && s.lineWinners.length) return err("تک‌خط قبلاً گرفته شده");
-    if (kind === "full" && s.fullWinners.length) return err("دبرنا قبلاً گرفته شده");
+    const list = kind === "line" ? s.lineWinners : s.fullWinners;
+    if (list.some((w) => w.uid === uid)) return err("شما قبلاً برنده شدید");
+    // برنده مشترک فقط اگر بعد از اولین برنده هنوز عدد جدیدی نیامده باشد
+    if (list.length && list[0].afterNumbers !== s.drawn.length)
+      return err(kind === "line" ? "تک‌خط قبلاً گرفته شده" : "دبرنا قبلاً گرفته شده");
 
     const drawn = new Set(s.drawn);
     let hit = -1;
@@ -666,10 +674,11 @@ export class Room extends DurableObject {
       return err(kind === "line" ? "هنوز هیچ ردیفی کامل نشده" : "هنوز کارتی کامل نشده");
 
     const win = { uid, name: p.name, card: hit + 1, at: Date.now(), afterNumbers: s.drawn.length };
-    if (kind === "line") s.lineWinners.push(win);
-    else {
-      s.fullWinners.push(win);
+    const shared = list.length > 0;
+    list.push(win);
+    if (kind === "full" && !shared) {
       s.status = "ended";
+      s.graceUntil = Date.now() + GRACE_MS;
       await this.ctx.storage.deleteAlarm();
     }
     await this.save();
@@ -695,7 +704,7 @@ export class Room extends DurableObject {
       await this.save();
       this.send(ws, { type: "winPhotoReq", token, kind, card: hit, afterNumbers: win.afterNumbers, code: s.code, name: win.name });
       await this.announceGroup(
-        `${kind === "line" ? "🏅" : "🎉"} ${win.name}${p.username ? " (@" + p.username + ")" : ""} ${label} زد!\nکارت ${fa(win.card)} · بعد از ${fa(win.afterNumbers)} عدد`
+        `${kind === "line" ? "🏅" : "🎉"} ${win.name}${p.username ? " (@" + p.username + ")" : ""} ${label} زد!${shared ? " (برنده مشترک 🤝)" : ""}\nکارت ${fa(win.card)} · بعد از ${fa(win.afterNumbers)} عدد`
       );
       await this.touchGroup(true);
     }
