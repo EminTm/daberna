@@ -290,7 +290,7 @@ function applyAuto(){
 
 // ---- رندر ----
 const TOP_N = 3;
-let showAll = false;
+let showAll = localStorage.getItem("showAll") === "1";
 // چند عدد تا دبرنا و تا تک‌خط مانده
 function cardLeft(card, d){
   let full = 0, line = 9;
@@ -300,7 +300,9 @@ function cardLeft(card, d){
 function rankedCards(){
   const d = new Set(S.drawn);
   return (S.me.cards||[]).map((c,i)=>({c, i, ...cardLeft(c,d)}))
-    .sort((a,b)=> a.full - b.full || a.line - b.line || a.i - b.i);
+    .sort((a,b)=> (S.lineWinners && S.lineWinners.length)
+      ? (a.full - b.full || a.line - b.line || a.i - b.i)   // تک‌خط گرفته شده → نزدیک به دبرنا
+      : (a.line - b.line || a.full - b.full || a.i - b.i)); // هنوز تک‌خط نیامده → نزدیک به تک‌خط
 }
 function cardHtml(card, ci, inGame){
   const d = new Set(S.drawn);
@@ -312,7 +314,7 @@ function cardHtml(card, ci, inGame){
   }).join("")).join("");
   const reroll = S.status === "lobby" && !(S.cardsLocked && !S.isHost) ? `<span data-reroll="${ci}">🔄 عوض کن</span>` : "";
   let badge = "";
-  if (inGame){ const L = cardLeft(card, d); badge = `<span class="left">${L.full===0?"✅ کامل":`${fa(L.full)} مانده`}${L.line===0?" · خط ✅":""}</span>`; }
+  if (inGame){ const L = cardLeft(card, d); badge = `<span class="left">تک‌خط: ${L.line===0?"✅":fa(L.line)} · دبرنا: ${L.full===0?"✅":fa(L.full)}</span>`; }
   return `<div class="card"><div class="ttl"><span>کارت ${fa(ci+1)}</span>${badge}${reroll}</div><div class="grid">${cells}</div></div>`;
 }
 
@@ -376,6 +378,7 @@ function render(newDraw){
       ${S.isHost && S.status==="running" ? `<button class="ghost sm" id="pause">⏸</button>` : ""}
       ${S.isHost && S.status==="paused" ? `<button class="sm" id="resume">▶️</button>` : ""}
       ${S.isHost && S.status==="ended" ? `<button class="okb sm" id="newGame">🔁 دست جدید</button>` : ""}
+      ${myCards.length > TOP_N ? `<button class="ghost sm ${showAll?"on":""}" id="toggleAll">🃏 ${showAll?"۳ کارت":"همه"}</button>` : ""}
       ${S.isHost ? `<button class="ghost sm" id="showPlayers">👥 ${fa(S.players.length)} / ${fa(S.totalCards)}</button>` : ""}
       <div class="sp"></div>
       <label class="sw"><input type="checkbox" id="auto" ${autoMark?"checked":""}> نخود خودکار</label>
@@ -384,12 +387,12 @@ function render(newDraw){
         <div class="toggles"><button class="mini ${S.roomClosed?"on":""}" id="lockRoom">${S.roomClosed?"🚪 ورود بسته است":"🚪 بستن ورود"}</button></div></div>` : ""}`;
     const ranked = rankedCards();
     const top = showAll ? ranked : ranked.slice(0, TOP_N);
-    if (myCards.length > TOP_N) h += `<div class="hint" style="text-align:center;margin:4px 0">${showAll?"همه کارت‌ها به ترتیب نزدیکی به برد":`${fa(TOP_N)} کارت نزدیک به برد از ${fa(myCards.length)} کارت`}</div>`;
+    if (myCards.length > TOP_N) h += `<div class="hint" style="text-align:center;margin:4px 0">${showAll?"همه کارت‌ها به ترتیب نزدیکی به برد":`${fa(TOP_N)} کارت نزدیک به ${(S.lineWinners&&S.lineWinners.length)?"دبرنا":"تک‌خط"} از ${fa(myCards.length)} کارت`}</div>`;
     h += top.map(x=>cardHtml(x.c, x.i, true)).join("");
     if (myCards.length > TOP_N){
       const rest = showAll ? [] : ranked.slice(TOP_N);
-      h += `<div class="box">${rest.length ? `<div class="chips">${rest.map(x=>`<span class="chip">کارت ${fa(x.i+1)}: ${fa(x.full)}</span>`).join("")}</div>` : ""}
-        <div class="row" style="margin-top:8px"><div class="hint">عدد روی هر کارت = تعداد مانده تا دبرنا</div><div class="sp"></div><button class="mini" id="toggleAll">${showAll?"فقط ۳ کارت":"نمایش همه"}</button></div></div>`;
+      h += `<div class="box">${rest.length ? `<div class="chips">${rest.map(x=>`<span class="chip">کارت ${fa(x.i+1)}: <b>${fa(x.line)}</b> / ${fa(x.full)}</span>`).join("")}</div>` : ""}
+        <div class="row" style="margin-top:8px"><div class="hint">عددها: مانده تا تک‌خط / مانده تا دبرنا</div></div></div>`;
     }
     h += `<details class="box"><summary>جدول اعداد کشیده‌شده</summary><div class="board" style="margin-top:8px">${
       Array.from({length:90},(_,i)=>i+1).map(n=>`<span class="${S.drawn.includes(n)?"d":""}">${n}</span>`).join("")}</div></details>`;
@@ -418,7 +421,7 @@ function bind(){
   on("minus10", () => send({action:"setCards", count: Math.max(1, S.me.cards.length - 10)}));
   on("plus10",  () => send({action:"setCards", count: Math.min(S.maxCards, S.me.cards.length + 10)}));
   on("rerollAll", () => send({action:"reroll", index: -1}));
-  on("toggleAll", () => { showAll = !showAll; render(false); });
+  on("toggleAll", () => { showAll = !showAll; localStorage.setItem("showAll", showAll?"1":"0"); render(false); });
   on("start", () => send({action:"start"}));
   on("pause", () => send({action:"pause"}));
   on("resume",() => send({action:"resume"}));
