@@ -231,8 +231,8 @@ export default {
         const photo = fd.get("photo");
         if (!photo || typeof photo === "string" || photo.size > 2_000_000) return json({ error: "bad photo" }, 400);
         const stub = env.ROOM.get(env.ROOM.idFromName(code));
-        const ok = await stub.winPhoto(String(user.id), String(fd.get("token") || ""), await photo.arrayBuffer());
-        return json({ ok });
+        const res = await stub.winPhoto(String(user.id), String(fd.get("token") || ""), await photo.arrayBuffer());
+        return json(res);
       }
 
       if (path === "/api/health") return json({ ok: true });
@@ -361,9 +361,9 @@ export class Room extends DurableObject {
   async winPhoto(uid, token, buf) {
     const s = this.s;
     const req = s && s.photoReqs && s.photoReqs[token];
-    if (!req || req.uid !== uid || !s.group) return false;
-    delete s.photoReqs[token];
-    await this.save();
+    if (!s || !s.group) return { ok: false, why: "no-group" };
+    if (!req) return { ok: false, why: "no-token" };
+    if (req.uid !== uid) return { ok: false, why: "not-winner" };
     const g = s.group;
     const form = new FormData();
     form.append("chat_id", String(g.chatId));
@@ -372,8 +372,9 @@ export class Room extends DurableObject {
     form.append("caption", req.caption);
     form.append("photo", new Blob([buf], { type: "image/png" }), "card.png");
     const r = await fetch(`https://api.telegram.org/bot${this.env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: form })
-      .then((x) => x.json()).catch(() => null);
-    return !!(r && r.ok);
+      .then((x) => x.json()).catch((e) => ({ ok: false, description: String(e) }));
+    if (r && r.ok) { delete s.photoReqs[token]; await this.save(); return { ok: true }; }
+    return { ok: false, why: (r && r.description) || "telegram" };
   }
 
   async announceGroup(text) {
@@ -686,7 +687,7 @@ export class Room extends DurableObject {
       // از گوشی برنده عکس کارت را بخواه (توکن یک‌بارمصرف)
       const token = crypto.randomUUID();
       s.photoReqs = s.photoReqs || {};
-      for (const [k, v] of Object.entries(s.photoReqs)) if (Date.now() - v.at > 120000) delete s.photoReqs[k];
+      for (const [k, v] of Object.entries(s.photoReqs)) if (Date.now() - v.at > 300000) delete s.photoReqs[k];
       s.photoReqs[token] = {
         uid, at: Date.now(),
         caption: `${kind === "line" ? "🏅 تک‌خط" : "🏆 دبرنا"} — ${win.name}${p.username ? " (@" + p.username + ")" : ""}\nکارت ${fa(win.card)} · اتاق ${s.code}`,
